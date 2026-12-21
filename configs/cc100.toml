@@ -1,0 +1,3 @@
+# CC-100 Mongolian: plain text, documents separated by blank lines
+[input]
+txt_mode = "paragraph"

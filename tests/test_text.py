@@ -161,3 +161,44 @@ def test_pii_mask_and_flag():
 def test_pii_ignores_years_and_short_numbers():
     text = "2024 онд 1500 хүн, 20240101 огноо"
     assert pii.scrub(text) == (text, {})
+
+
+# --- regressions found on real data (Wikipedia, CC-100) ------------------------
+
+
+def test_cyrillic_text_with_latin_names_is_not_mixed():
+    text = ("Өмхий хүрэн нь Mephitidae овгийн хөхтөн амьтан юм. Mephitis mephitis, Conepatus "
+            "leuconotus, Spilogale putorius, Mydaus javanensis зэрэг зүйл бий.")
+    assert langid.detect(text).lang == "mn"
+
+
+def test_real_code_switching_is_still_mixed():
+    assert langid.detect("Өнөөдөр бид уулзана. This is a meeting about the new project and we will talk").lang == "mixed"
+
+
+def test_initials_are_not_russian_prepositions():
+    text = "Барилдаан: С.Батболд, В.Энхбаяр, О.Пүрэвбат, А.Сүхбат, И.Мөнх нар шөвгөрөв"
+    assert langid.detect(text).lang == "mn"
+    assert langid.detect("2016 он 11 сар 20 Админ Ажлууд 0 сэтгэгдэл").lang == "mn"
+
+
+def test_domain_names_do_not_count_as_latin():
+    assert langid.detect("Vipzar.mn » үл хөдлөх хөрөнгө зарна, түрээслэнэ").lang == "mn"
+
+
+def test_isbn_is_not_a_phone():
+    for isbn in ("ISBN 0-8047-1160-7", "ISBN 978-5-9533-2921-7", "ISBN 3-8085-4460-0"):
+        assert pii.scrub(isbn) == (isbn, {})
+    assert pii.scrub("7011-8012, 9992-5074-өөс лавлана")[1] == {"phone": 2}
+
+
+def test_wiki_table_lines_removed():
+    text = 'Нэг өгүүлбэр.\n{| class="wikitable"\n|-\n! Он !! Тоглолт\n|-\n| 2001 || 32\n|}\nХоёр дахь өгүүлбэр.'
+    res = normalize(text)
+    assert res.text == "Нэг өгүүлбэр.\nХоёр дахь өгүүлбэр."
+    assert res.changes["wiki_tables"] == 6
+
+
+def test_mongolian_title_abbreviations_are_not_russian():
+    text = "Шөвгийн барилдаан: а.а Б.Батболд - з.б Ц.Нямдорж, ц.н Х.Мэндбаяр - а.н С.Ганбат"
+    assert langid.detect(text).lang == "mn"

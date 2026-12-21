@@ -14,7 +14,9 @@ from collections import Counter
 
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 REGNUM_RE = re.compile(r"(?<!\w)[А-ЯЁӨҮа-яёөү]{2}\d{8}(?!\d)")
-PHONE_RE = re.compile(r"(?<![\d+])(?:\+?976[\s-]?)?[6-9]\d{3}[\s-]?\d{4}(?!\d)")
+# Not preceded by a letter, digit, "+" or "-" and not followed by "-digit":
+# digits inside ISBN 0-8047-1160-7 or hex 0x80000000 are not phones.
+PHONE_RE = re.compile(r"(?<![\w+-])(?:\+?976[\s-]?)?[6-9]\d{3}[\s-]?\d{4}(?!-?\d)")
 
 _PATTERNS = (("email", EMAIL_RE, "<EMAIL>"), ("regnum", REGNUM_RE, "<REGNUM>"), ("phone", PHONE_RE, "<PHONE>"))
 

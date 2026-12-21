@@ -1,0 +1,4 @@
+# Mongolian Wikipedia (wikimedia/wikipedia 20231101.mn, parquet)
+[input]
+text_field = "text"
+id_field = "id"

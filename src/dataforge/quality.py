@@ -32,6 +32,8 @@ class QualityConfig:
     max_upper_ratio: float = 0.6
     max_char_run: int = 12
     max_dup_line_ratio: float = 0.3
+    max_short_line_chars: float = 0.5  # share of text in lines of <= 3 words (menus, link lists)
+    min_lines_for_menu_check: int = 6
     max_word_repeat_ratio: float = 0.7
     max_urls_per_100_words: float = 5.0
     min_mean_word_len: float = 2.0
@@ -46,6 +48,7 @@ WEIGHTS = {
     "shouting": 0.2,
     "char_run": 0.3,
     "dup_lines": 0.3,
+    "menu_like": 0.6,
     "word_repetition": 0.4,
     "url_density": 0.3,
     "odd_word_length": 0.25,
@@ -94,6 +97,23 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
         counts = Counter(lines)
         dup_line_ratio = sum(c - 1 for c in counts.values() if c > 1) / len(lines)
 
+    # Navigation menus and link lists: most of the text sits in runs of 3+
+    # consecutive very short lines. Headings separated by blank lines (as in
+    # Wikipedia stubs) do not form runs and are not counted.
+    short_line_chars = 0.0
+    if len(lines) >= cfg.min_lines_for_menu_check:
+        in_runs = 0
+        run: list[str] = []
+        for ln in text.split("\n") + [""]:
+            ln = ln.strip()
+            if ln and len(ln.split()) <= 3:
+                run.append(ln)
+                continue
+            if len(run) >= 3:
+                in_runs += sum(map(len, run))
+            run = []
+        short_line_chars = in_runs / sum(map(len, lines))
+
     word_repeat = 0.0
     if n_words >= 20:
         word_repeat = 1 - len(set(words)) / n_words
@@ -109,6 +129,7 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
         "upper_ratio": upper / n_letters,
         "char_run": float(_longest_char_run(text)),
         "dup_line_ratio": dup_line_ratio,
+        "short_line_chars": short_line_chars,
         "word_repeat_ratio": word_repeat,
         "urls_per_100_words": url_density,
         "mean_word_len": mean_wlen,
@@ -129,6 +150,8 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
         issues.append("char_run")
     if dup_line_ratio > cfg.max_dup_line_ratio:
         issues.append("dup_lines")
+    if short_line_chars > cfg.max_short_line_chars:
+        issues.append("menu_like")
     if word_repeat > cfg.max_word_repeat_ratio:
         issues.append("word_repetition")
     if url_density > cfg.max_urls_per_100_words:

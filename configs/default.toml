@@ -9,6 +9,7 @@ txt_mode = "line"          # line | paragraph (blank-line separated)
 
 [normalize]
 strip_html = true
+strip_wiki_tables = true   # drop MediaWiki table lines ("{|", "|-", "| a || b", "! h")
 fix_encoding = true
 unicode_form = "NFC"       # NFC | NFKC | none
 remove_invisible = true
@@ -38,6 +39,8 @@ max_symbol_ratio = 0.15
 max_upper_ratio = 0.6
 max_char_run = 12
 max_dup_line_ratio = 0.3
+max_short_line_chars = 0.5     # share of text in lines of <= 3 words (menus, link lists)
+min_lines_for_menu_check = 6
 max_word_repeat_ratio = 0.7
 max_urls_per_100_words = 5.0
 min_mean_word_len = 2.0

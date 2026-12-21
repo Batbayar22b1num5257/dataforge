@@ -3,7 +3,7 @@
 Every step is optional and reports what it changed, so a pipeline run can be
 audited. The order of steps is fixed:
 
-1. HTML/markup removal
+1. HTML/markup removal, then MediaWiki table lines
 2. Encoding repair (UTF-8 read as CP1252/Latin-1, CP1251 read as CP1252)
 3. Unicode normalization (NFC by default)
 4. Invisible, control and exotic whitespace characters
@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 @dataclass
 class NormalizeConfig:
     strip_html: bool = True
+    strip_wiki_tables: bool = True
     fix_encoding: bool = True
     unicode_form: str = "NFC"  # NFC | NFKC | none
     remove_invisible: bool = True
@@ -67,6 +68,15 @@ def strip_html(text: str) -> tuple[str, int]:
         text = html.unescape(text)
         n += k
     return text, n
+
+
+# MediaWiki table syntax left in extracted article text: "{|", "|-", "|}",
+# "| cell || cell", "! header !! header". Whole lines are dropped.
+_WIKI_TABLE_LINE_RE = re.compile(r"^[ \t]*(?:\{\||\|\}|\|-|\|\||\||!).*(?:\n|$)", re.M)
+
+
+def strip_wiki_tables(text: str) -> tuple[str, int]:
+    return _WIKI_TABLE_LINE_RE.subn("", text)
 
 
 # --- 2. Encoding repair ------------------------------------------------------
@@ -248,6 +258,10 @@ def normalize(text: str, config: NormalizeConfig | None = None) -> NormalizeResu
         t, n = strip_html(t)
         if n:
             res.changes["html"] += n
+    if cfg.strip_wiki_tables and ("|" in t or "!" in t):
+        t, n = strip_wiki_tables(t)
+        if n:
+            res.changes["wiki_tables"] += n
     if cfg.fix_encoding:
         t, n, flags = fix_encoding(t)
         if n:

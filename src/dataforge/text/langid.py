@@ -24,8 +24,9 @@ MN_STOPWORDS = frozenset(
     "бол би чи та бид тэд их нэг хүн юу вэ уу үү бөгөөд мөн ч л дээр дахь тул учир "
     "одоо хэд хэрэг монгол улс үед хийх хийсэн бий болно биш ямар гэвч харин".split()
 )
+# "он" is left out: in Mongolian it means "year" ("2016 он").
 RU_STOPWORDS = frozenset(
-    "и в не на что с по как это он она они мы вы я к но за из от о для же бы так "
+    "и в не на что с по как это она они мы вы я к но за из от о для же бы так "
     "все его был была было то у а при уже или если только".split()
 )
 KK_STOPWORDS = frozenset("және бұл мен үшін деп бар жоқ осы сол да де".split())
@@ -88,6 +89,11 @@ def _pick(scores: dict[str, float]) -> tuple[str, float]:
 def _score_cyrillic(words: list[str]) -> dict[str, float]:
     s = {"mn": 0.0, "ru": 0.0, "kk": 0.0}
     for w in words:
+        if len(w) == 1:
+            # Initials ("С.Баяр") and Mongolian title abbreviations ("а.а", "ц.н")
+            # look like the Russian prepositions "с", "а", "в"; single letters
+            # are not counted at all.
+            continue
         lw = w.lower()
         if any(ch in _KK_LETTERS for ch in w):
             s["kk"] += 2
@@ -121,8 +127,22 @@ def _score_latin(words: list[str]) -> dict[str, float]:
     return s
 
 
-_NOISE_RE = re.compile(r"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|[@#]\w+|<[A-Z]+>")
+_NOISE_RE = re.compile(
+    r"https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|[@#]\w+|<[A-Z]+>"
+    r"|\b[\w-]+\.(?:mn|ru|com|net|org|info|cn|kr|jp|gov|edu|io)\b",
+    re.IGNORECASE,
+)
 MIXED_MIN_SHARE = 0.2  # minority script share at which a text counts as mixed
+# Below this share of function words, Latin text is names, terms and titles
+# ("Mephitidae", "Nakamoto Yuta"), not a second language being written.
+LATIN_PROSE_MIN_STOPWORDS = 0.15
+
+
+def _latin_is_prose(words: list[str]) -> bool:
+    if not words:
+        return False
+    hits = sum(1 for w in words if w.lower() in EN_STOPWORDS or w.lower() in MN_LATN_STOPWORDS)
+    return hits / len(words) >= LATIN_PROSE_MIN_STOPWORDS
 
 
 def detect(text: str) -> LangResult:
@@ -140,10 +160,13 @@ def detect(text: str) -> LangResult:
         (cyr_words if any("\u0400" <= ch <= "\u04ff" for ch in w) else lat_words).append(w)
 
     cyr, lat = shares["cyrillic"], shares["latin"]
-    if min(cyr, lat) >= MIXED_MIN_SHARE:
+    # Mixed only when no script holds a majority and the Latin part is written
+    # language. Mostly-Cyrillic text with English references, and Cyrillic text
+    # citing Latin names, take the language of their Cyrillic part.
+    if MIXED_MIN_SHARE <= cyr < 0.5 and lat >= MIXED_MIN_SHARE and _latin_is_prose(lat_words):
         scores = {**_score_cyrillic(cyr_words), **_score_latin(lat_words)}
         return LangResult("mixed", max(cyr, lat), shares, scores)
-    if cyr > lat and cyr >= 0.5:
+    if cyr >= 0.5 or (cyr >= MIXED_MIN_SHARE and lat >= MIXED_MIN_SHARE):
         scores = _score_cyrillic(cyr_words)
     elif lat >= 0.5:
         scores = _score_latin(lat_words)

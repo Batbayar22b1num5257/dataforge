@@ -39,3 +39,14 @@ def test_exact_dedup():
     assert not strict.is_duplicate("Сайн")
     assert not strict.is_duplicate("сайн")
     assert len(d) == 2
+
+
+def test_navigation_menu_is_flagged():
+    menu = "Нүүр\nМэдээ\nЭдийн засаг\nХөдөө аж ахуй\nБанк, санхүү\nХолбоо барих\nБидний тухай\nНэвтрэх"
+    assert "menu_like" in evaluate(menu).issues
+
+
+def test_headings_between_paragraphs_are_not_a_menu():
+    stub = ("Тунис бол Тунис улсын нийслэл, нэг сая орчим хүн амтай хот юм.\n\nГазар зүй\n\n"
+            "Цаг агаар\n\nЗураг\n\nЦахим холбоос\n\nХүн ам")
+    assert "menu_like" not in evaluate(stub).issues
