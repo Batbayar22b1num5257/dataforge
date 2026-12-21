@@ -1,0 +1,41 @@
+from dataforge.dedup import ExactDeduplicator, canonical
+from dataforge.quality import evaluate
+
+GOOD = (
+    "Монгол Улс нь Зүүн Хойд Азид оршдог, далайд гарцгүй улс юм. "
+    "Нийслэл нь Улаанбаатар хот бөгөөд хүн амын тал орчим нь тэнд амьдардаг."
+)
+
+
+def test_clean_text_scores_high():
+    r = evaluate(GOOD)
+    assert r.score == 1.0 and r.issues == []
+
+
+def test_spam_is_penalized():
+    spam = "ХЯМДРАЛ!!! ҮНЭГҮЙ ХҮРГЭЛТТЭЙ!!! ЗАЛГААРАЙ $$$ ★★★★★★★★★★★★★★★★★★ inbox"
+    r = evaluate(spam)
+    assert {"spam_terms", "shouting", "char_run", "high_symbol_ratio"} <= set(r.issues)
+    assert r.score < 0.5
+
+
+def test_repetition_is_penalized():
+    r = evaluate(" ".join(["сайн"] * 40))
+    assert "word_repetition" in r.issues
+    r = evaluate("мөр нэг\nмөр нэг\nмөр нэг\nмөр хоёр")
+    assert "dup_lines" in r.issues
+
+
+def test_canonical_form():
+    assert canonical("  Сайн, БАЙНА уу!! ") == "сайн байна уу"
+
+
+def test_exact_dedup():
+    d = ExactDeduplicator()
+    assert not d.is_duplicate("Сайн байна уу?")
+    assert d.is_duplicate("сайн   байна уу")
+    assert not d.is_duplicate("Сайн байна уу, найз")
+    strict = ExactDeduplicator(ignore_case=False, ignore_punct=False)
+    assert not strict.is_duplicate("Сайн")
+    assert not strict.is_duplicate("сайн")
+    assert len(d) == 2
