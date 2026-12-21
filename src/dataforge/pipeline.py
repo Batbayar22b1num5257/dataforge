@@ -3,6 +3,7 @@
     raw record
       -> normalize -> language ID -> (galig -> Cyrillic) -> PII scrub
       -> length filter -> language filter -> quality filter -> exact dedup
+      -> (second pass) near-duplicate removal with MinHash LSH
       -> kept.jsonl | rejected.jsonl
 
 A run never touches its input and refuses to write into a non-empty output
@@ -32,6 +33,7 @@ from typing import Any
 from dataforge import __version__
 from dataforge.dedup import ExactDeduplicator
 from dataforge.io import JsonlWriter, Record, iter_records, sha256_file
+from dataforge.neardup import NearDupConfig, deduplicate_jsonl
 from dataforge.quality import QualityConfig, evaluate
 from dataforge.text import langid, pii
 from dataforge.text.lexicon import Lexicon
@@ -91,6 +93,7 @@ class PipelineConfig:
     filter: FilterConfig = field(default_factory=FilterConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
     dedup: DedupConfig = field(default_factory=DedupConfig)
+    neardup: NearDupConfig = field(default_factory=NearDupConfig)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PipelineConfig":
@@ -287,40 +290,66 @@ def run_pipeline(
         quality_hist = [0] * 10
         total = kept = kept_chars = kept_words = transliterated = 0
 
-        with JsonlWriter(output_dir / "kept.jsonl") as kept_w, JsonlWriter(output_dir / "rejected.jsonl") as rej_w:
-            for rec in iter_records(
-                input_path,
-                fmt=cfg.input.format,
-                text_field=cfg.input.text_field,
-                id_field=cfg.input.id_field,
-                txt_mode=cfg.input.txt_mode,
-            ):
-                total += 1
-                out = proc.process(rec)
-                a = out.annotations
-                if "lang" in a:
-                    langs[a["lang"]] += 1
-                normalize_changes.update(a.get("normalize", {}))
-                flags.update(a.get("flags", []))
-                pii_counts.update(a.get("pii", {}))
-                transliterated += "transliterated" in a
-                if "quality" in a:
-                    quality_hist[min(int(a["quality"] * 10), 9)] += 1
+        # With near-dup enabled, stage 1 writes to a temporary file that stage 2
+        # filters into kept.jsonl; rejected.jsonl stays open for both stages.
+        nd = cfg.neardup
+        stage1_path = output_dir / ("_stage1_kept.jsonl" if nd.enabled else "kept.jsonl")
+        neardup_stats = None
+        with JsonlWriter(output_dir / "rejected.jsonl") as rej_w:
+            with JsonlWriter(stage1_path) as kept_w:
+                for rec in iter_records(
+                    input_path,
+                    fmt=cfg.input.format,
+                    text_field=cfg.input.text_field,
+                    id_field=cfg.input.id_field,
+                    txt_mode=cfg.input.txt_mode,
+                ):
+                    total += 1
+                    out = proc.process(rec)
+                    a = out.annotations
+                    if "lang" in a:
+                        langs[a["lang"]] += 1
+                    normalize_changes.update(a.get("normalize", {}))
+                    flags.update(a.get("flags", []))
+                    pii_counts.update(a.get("pii", {}))
+                    transliterated += "transliterated" in a
+                    if "quality" in a:
+                        quality_hist[min(int(a["quality"] * 10), 9)] += 1
 
-                row = {"id": rec.id, "text": out.text, **a}
-                if rec.meta:
-                    row["meta"] = rec.meta
-                if out.kept:
-                    kept += 1
-                    kept_chars += len(out.text)
-                    kept_words += len(out.text.split())
-                    kept_w.write(row)
-                else:
-                    reasons[out.reason] += 1
-                    rej_w.write({"reason": out.reason, **row})
+                    row = {"id": rec.id, "text": out.text, **a}
+                    if rec.meta:
+                        row["meta"] = rec.meta
+                    if out.kept:
+                        kept += 1
+                        kept_chars += len(out.text)
+                        kept_words += len(out.text.split())
+                        kept_w.write(row)
+                    else:
+                        reasons[out.reason] += 1
+                        rej_w.write({"reason": out.reason, **row})
 
-                if progress_every and total % progress_every == 0:
-                    log.info("processed %d records, kept %d", total, kept)
+                    if progress_every and total % progress_every == 0:
+                        log.info("processed %d records, kept %d", total, kept)
+            log.info("stage 1 finished: %d records, %d kept", total, kept)
+
+            if nd.enabled:
+                with JsonlWriter(output_dir / "kept.jsonl") as final_w:
+
+                    def on_drop(obj: dict, dup_id: str, sim: float) -> None:
+                        nonlocal kept, kept_chars, kept_words
+                        kept -= 1
+                        kept_chars -= len(obj["text"])
+                        kept_words -= len(obj["text"].split())
+                        reasons["near_duplicate"] += 1
+                        rej_w.write({"reason": "near_duplicate", **obj, "duplicate_of": dup_id, "similarity": sim})
+
+                    neardup_stats = deduplicate_jsonl(stage1_path, nd, final_w.write_raw, on_drop)
+                stage1_path.unlink()
+                log.info(
+                    "near-dup: %d removed in %d clusters (bands=%d rows=%d, %.1fs)",
+                    neardup_stats.removed, neardup_stats.clusters,
+                    neardup_stats.bands, neardup_stats.rows, neardup_stats.seconds,
+                )
 
         elapsed = time.perf_counter() - started
         stats = {
@@ -338,6 +367,8 @@ def run_pipeline(
             "quality_histogram": {f"{i / 10:.1f}-{(i + 1) / 10:.1f}": c for i, c in enumerate(quality_hist)},
             "seconds": round(elapsed, 3),
         }
+        if neardup_stats is not None:
+            stats["neardup"] = asdict(neardup_stats)
         manifest["finished_at"] = _utcnow()
         manifest["outputs"] = ["kept.jsonl", "rejected.jsonl", "stats.json", "manifest.json", "run.log"]
 

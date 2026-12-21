@@ -48,3 +48,13 @@ spam_terms_threshold = 2
 exact = true
 ignore_case = true
 ignore_punct = true
+
+[neardup]
+enabled = true
+threshold = 0.8            # estimated Jaccard similarity that counts as a duplicate
+num_perm = 128             # MinHash permutations; memory is num_perm * 4 bytes per record
+shingle = "word"           # word (documents) | char (short sentences, agglutinative variants)
+ngram = 5
+seed = 42
+keep = "first"             # first | longest | quality: which record of a cluster survives
+# bands = 9                # LSH bands; chosen from threshold and num_perm when unset

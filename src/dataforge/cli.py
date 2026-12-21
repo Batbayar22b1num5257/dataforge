@@ -81,6 +81,51 @@ def cmd_run(args) -> int:
     return 0
 
 
+def cmd_neardup(args) -> int:
+    import platform
+    from datetime import datetime, timezone
+
+    from dataforge.io import JsonlWriter, sha256_file
+    from dataforge.neardup import NearDupConfig, deduplicate_jsonl
+
+    out = Path(args.output)
+    if out.exists() and any(out.iterdir()):
+        print(f"error: output directory is not empty, choose a new one: {out.resolve()}", file=sys.stderr)
+        return 2
+    try:
+        cfg = NearDupConfig(
+            threshold=args.threshold, num_perm=args.num_perm, shingle=args.shingle,
+            ngram=args.ngram, seed=args.seed, keep=args.keep, bands=args.bands,
+        )
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with JsonlWriter(out / "kept.jsonl") as kept_w, JsonlWriter(out / "removed.jsonl") as rem_w:
+        try:
+            stats = deduplicate_jsonl(
+                args.input, cfg, kept_w.write_raw,
+                lambda obj, dup, sim: rem_w.write({**obj, "duplicate_of": dup, "similarity": sim}),
+                text_field=args.text_field, id_field=args.id_field,
+            )
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    manifest = {
+        "command": "neardup",
+        "python": platform.python_version(),
+        "started_at": started,
+        "input": {"path": str(Path(args.input).resolve()), "sha256": sha256_file(args.input)},
+        "config": asdict(cfg),
+    }
+    for name, obj in (("stats.json", asdict(stats)), ("manifest.json", manifest)):
+        with open(out / name, "x", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+    _print_json(asdict(stats))
+    return 0
+
+
 def cmd_lexicon_build(args) -> int:
     from dataforge.io import iter_records
     from dataforge.text.lexicon import Lexicon
@@ -130,6 +175,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--output", required=True, help="new, empty run directory")
     sp.add_argument("-c", "--config", help="TOML config (defaults are used when omitted)")
     sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("neardup", help="remove near-duplicates from a JSONL file (MinHash LSH)")
+    sp.add_argument("input", help="JSONL file, e.g. a run's kept.jsonl")
+    sp.add_argument("-o", "--output", required=True, help="new, empty directory")
+    sp.add_argument("--threshold", type=float, default=0.8)
+    sp.add_argument("--num-perm", type=int, default=128)
+    sp.add_argument("--shingle", default="word", choices=["word", "char"])
+    sp.add_argument("--ngram", type=int, default=5)
+    sp.add_argument("--seed", type=int, default=42)
+    sp.add_argument("--keep", default="first", choices=["first", "longest", "quality"])
+    sp.add_argument("--bands", type=int, default=None)
+    sp.add_argument("--text-field", default="text")
+    sp.add_argument("--id-field", default="id")
+    sp.set_defaults(func=cmd_neardup)
 
     lp = sub.add_parser("lexicon", help="word-frequency lexicon tools")
     lsub = lp.add_subparsers(dest="lexicon_command", required=True)

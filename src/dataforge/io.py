@@ -163,6 +163,11 @@ class JsonlWriter:
         self._f.write(json.dumps(obj, ensure_ascii=False) + "\n")
         self.count += 1
 
+    def write_raw(self, line: str) -> None:
+        """Write an already-serialized JSON line unchanged."""
+        self._f.write(line)
+        self.count += 1
+
     def __exit__(self, *exc) -> None:
         self._f.close()
 
