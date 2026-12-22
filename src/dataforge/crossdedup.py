@@ -71,7 +71,8 @@ def _sig_batch(lines: list[str]) -> tuple[np.ndarray, np.ndarray, list[str], lis
         sigs[i] = hasher.signature(sh)
         valid[i] = bool(sh)
         ids.append(str(obj.get("id")))
-        url = obj.get("url")
+        meta = obj.get("meta")
+        url = meta.get("url") if isinstance(meta, dict) else None  # run output keeps source fields in meta
         urls.append(url if isinstance(url, str) else None)
     return sigs, valid, ids, urls
 

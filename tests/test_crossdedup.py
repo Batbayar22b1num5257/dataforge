@@ -37,17 +37,17 @@ def _run(d, kept, rejected=(), nd=ND):
 
 @pytest.fixture
 def runs(tmp_path):
-    wiki = _run(tmp_path / "wiki", [{"id": "w1", "text": ARTICLE, "url": "https://mn.wikipedia.org/wiki/x"}])
+    wiki = _run(tmp_path / "wiki", [{"id": "w1", "text": ARTICLE, "meta": {"url": "https://mn.wikipedia.org/wiki/x"}}])
     web = _run(tmp_path / "web", [
         {"id": "c1", "text": ARTICLE + " Эх сурвалж: Википедиа"},  # near copy of the wiki article
         {"id": "c2", "text": NEWS},
         {"id": "c3", "text": NEWS + " "},  # duplicate inside this source: left alone
     ], rejected=[{"id": "c0", "text": "хог", "reason": "low_quality"}])
     crawl = _run(tmp_path / "crawl", [
-        {"id": "f1", "text": NEWS, "url": "https://news.mn/1"},  # copy of web's news
-        {"id": "f2", "text": OTHER, "url": "https://news.mn/2"},
+        {"id": "f1", "text": NEWS, "meta": {"url": "https://news.mn/1"}},  # copy of web's news
+        {"id": "f2", "text": OTHER, "meta": {"url": "https://news.mn/2"}},
         {"id": "f3", "text": "Шинэ нийтлэл " + OTHER[:40] + " өөр агуулга бүхий бичвэр энд байна гэж үзье.",
-         "url": "http://mn.wikipedia.org/wiki/Говь"},
+         "meta": {"url": "http://mn.wikipedia.org/wiki/Говь"}},
     ])
     return wiki, web, crawl
 
