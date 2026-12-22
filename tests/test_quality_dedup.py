@@ -156,3 +156,17 @@ def test_counter_first_ordinal_with_worker_keys():
     c.add_keys(keys, ords, 2)
     rep = c.repeated(2)
     assert rep == {bp.line_key("a b"): 5} and c.distinct == 2
+
+
+def test_neardup_reports_progress(tmp_path):
+    import json as _json
+
+    from dataforge.neardup import NearDupConfig, deduplicate_jsonl
+
+    p = tmp_path / "in.jsonl"
+    p.write_text("".join(_json.dumps({"id": str(i), "text": f"бичвэр {i} энд байна гэж үзье"}) + "\n"
+                         for i in range(5)), encoding="utf-8")
+    msgs = []
+    deduplicate_jsonl(p, NearDupConfig(), lambda line: None, lambda *a: None, progress=msgs.append, progress_every=2)
+    assert msgs[:2] == ["2 signatures", "4 signatures"]
+    assert msgs[2].startswith("5 signatures done") and msgs[-1].startswith("matched 0 duplicates")

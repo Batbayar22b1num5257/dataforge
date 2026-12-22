@@ -269,6 +269,7 @@ class RecordProcessor:
 # exact dedup, so the output is identical for any number of workers.
 
 _BATCH = 256
+_PROGRESS_EVERY = 100_000  # log progress of long passes every N records
 _W: dict[str, Any] = {}
 
 
@@ -389,10 +390,15 @@ def run_pipeline(
             if workers > 1:
                 with mp.get_context("spawn").Pool(workers, _init_keys_worker, (asdict(cfg.normalize),)) as pool:
                     for keys, ords, n in _bounded_map(pool, _keys_batch, _batches(docs, _BATCH), workers * 4):
+                        before = counter.docs
                         counter.add_keys(keys, ords, n)
+                        if counter.docs // _PROGRESS_EVERY > before // _PROGRESS_EVERY:
+                            log.info("boilerplate pass: %d documents counted", counter.docs)
             else:
                 for i, text in docs:
                     counter.add(normalize(text, cfg.normalize).text, i)
+                    if counter.docs % _PROGRESS_EVERY == 0:
+                        log.info("boilerplate pass: %d documents counted", counter.docs)
             repeated = counter.repeated(cfg.boilerplate.min_docs)
             bp_stats = {
                 "documents": counter.docs,
@@ -478,7 +484,8 @@ def run_pipeline(
                         reasons["near_duplicate"] += 1
                         rej_w.write({"reason": "near_duplicate", **obj, "duplicate_of": dup_id, "similarity": sim})
 
-                    neardup_stats = deduplicate_jsonl(stage1_path, nd, final_w.write_raw, on_drop)
+                    neardup_stats = deduplicate_jsonl(stage1_path, nd, final_w.write_raw, on_drop,
+                                                      progress=lambda m: log.info("near-dup: %s", m))
                 stage1_path.unlink()
                 log.info(
                     "near-dup: %d removed in %d clusters (bands=%d rows=%d, %.1fs)",

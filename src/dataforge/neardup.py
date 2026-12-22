@@ -237,13 +237,17 @@ def deduplicate_jsonl(
     on_drop: Callable[[dict[str, Any], str, float], None],
     text_field: str = "text",
     id_field: str = "id",
+    progress: Callable[[str], None] | None = None,
+    progress_every: int = 100_000,
 ) -> NearDupStats:
     """Stream a JSONL file twice and route each line to ``on_keep`` or ``on_drop``.
 
     Kept lines are passed through byte-for-byte. ``on_drop`` receives the parsed
     object, the id of the record it duplicates and the estimated similarity.
-    Records without text are kept and never compared.
+    Records without text are kept and never compared. ``progress`` gets a
+    short message every ``progress_every`` records and at each phase.
     """
+    say = progress or (lambda m: None)
     started = time.perf_counter()
     path = Path(path)
     bands, rows = cfg.lsh_params()
@@ -272,10 +276,13 @@ def deduplicate_jsonl(
             elif cfg.keep == "quality":
                 q = obj.get("quality") if isinstance(obj, dict) else None
                 prio.append(float(q) if isinstance(q, (int, float)) else 0.0)
+            if len(sig_list) % progress_every == 0:
+                say(f"{len(sig_list)} signatures")
 
     stats.records = len(sig_list)
     stats.skipped_no_text = valid_list.count(False)
     if sig_list:
+        say(f"{len(sig_list)} signatures done; matching {bands} bands")
         sigs = np.stack(sig_list)
         del sig_list
         dup_of, sim = find_duplicates(
@@ -292,6 +299,7 @@ def deduplicate_jsonl(
         dup_of, sim = np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32)
 
     stats.clusters = len(set(dup_of[dup_of >= 0].tolist()))
+    say(f"matched {int((dup_of >= 0).sum())} duplicates; writing")
     with open(path, encoding="utf-8") as f:
         i = 0
         for line in f:
