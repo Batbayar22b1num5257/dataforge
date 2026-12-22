@@ -7,9 +7,12 @@ A malformed row becomes a Record with ``error`` set instead of stopping the run.
 
 from __future__ import annotations
 
+import bz2
 import csv
+import gzip
 import hashlib
 import json
+import lzma
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -17,6 +20,18 @@ from pathlib import Path
 from typing import Any
 
 FORMATS = ("txt", "jsonl", "json", "csv", "parquet")
+# Text formats may be compressed; the file is then decompressed while streaming.
+_COMPRESSED = {".xz": lzma.open, ".gz": gzip.open, ".bz2": bz2.open}
+
+
+def _base_path(path: Path) -> Path:
+    """``mn.txt.xz`` -> ``mn.txt``: the path that names the format and the ids."""
+    return path.with_suffix("") if path.suffix.lower() in _COMPRESSED else path
+
+
+def _open_binary(path: Path):
+    opener = _COMPRESSED.get(path.suffix.lower())
+    return opener(path, "rb") if opener else open(path, "rb")
 
 
 @dataclass
@@ -28,7 +43,7 @@ class Record:
 
 
 def detect_format(path: Path) -> str:
-    ext = path.suffix.lower().lstrip(".")
+    ext = _base_path(path).suffix.lower().lstrip(".")
     if ext in ("ndjson",):
         return "jsonl"
     if ext in FORMATS:
@@ -37,7 +52,7 @@ def detect_format(path: Path) -> str:
 
 
 def _text_encoding(path: Path) -> str:
-    with open(path, "rb") as f:
+    with _open_binary(path) as f:
         head = f.read(4)
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
         return "utf-16"
@@ -46,7 +61,11 @@ def _text_encoding(path: Path) -> str:
 
 def _open_text(path: Path, newline: str | None = None):
     # errors="replace" keeps the run going; normalization flags U+FFFD later.
-    return open(path, encoding=_text_encoding(path), errors="replace", newline=newline)
+    enc = _text_encoding(path)
+    opener = _COMPRESSED.get(path.suffix.lower())
+    if opener:
+        return opener(path, "rt", encoding=enc, errors="replace", newline=newline)
+    return open(path, encoding=enc, errors="replace", newline=newline)
 
 
 def _from_obj(obj: Any, rid: str, text_field: str, id_field: str | None) -> Record:
@@ -75,7 +94,7 @@ def iter_records(
 ) -> Iterator[Record]:
     path = Path(path)
     fmt = fmt or detect_format(path)
-    stem = path.stem
+    stem = _base_path(path).stem
 
     if fmt == "txt":
         if txt_mode not in ("line", "paragraph"):

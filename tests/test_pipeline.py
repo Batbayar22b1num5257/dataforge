@@ -148,3 +148,33 @@ def test_cli_run_and_lexicon(dataset, tmp_path, capsys):
     assert main(["lexicon", "build", str(dataset), "-o", str(lex), "--min-count", "1"]) == 0
     assert "монгол\t" in lex.read_text(encoding="utf-8")
     assert main(["lexicon", "build", str(dataset), "-o", str(lex)]) == 2
+
+
+@pytest.mark.parametrize("ext", [".xz", ".gz", ".bz2"])
+def test_compressed_text_is_streamed(tmp_path, ext):
+    import bz2, gzip, lzma
+    opener = {".xz": lzma.open, ".gz": gzip.open, ".bz2": bz2.open}[ext]
+    path = tmp_path / f"mn.txt{ext}"
+    with opener(path, "wt", encoding="utf-8") as f:
+        f.write("Нэгдүгээр догол мөр.\nҮргэлжлэл.\n\nХоёрдугаар догол мөр.\n")
+    recs = list(iter_records(path, txt_mode="paragraph"))
+    assert [r.id for r in recs] == ["mn:P1", "mn:P2"]
+    assert recs[0].text == "Нэгдүгээр догол мөр.\nҮргэлжлэл."
+    gz = tmp_path / "d.jsonl.gz"
+    with gzip.open(gz, "wt", encoding="utf-8") as f:
+        f.write(json.dumps({"text": "сайн байна уу"}, ensure_ascii=False) + "\n")
+    assert [r.text for r in iter_records(gz)] == ["сайн байна уу"]
+
+
+def test_workers_give_identical_output(dataset, tmp_path):
+    """Parallel runs must write byte-identical kept/rejected files."""
+    cfg = PipelineConfig.from_dict({"boilerplate": {"min_docs": 2}})
+    run_pipeline(dataset, tmp_path / "one", cfg)
+    run_pipeline(dataset, tmp_path / "three", cfg, workers=3)
+    for name in ("kept.jsonl", "rejected.jsonl"):
+        assert (tmp_path / "one" / name).read_bytes() == (tmp_path / "three" / name).read_bytes()
+    a = json.loads((tmp_path / "one" / "stats.json").read_text(encoding="utf-8"))
+    b = json.loads((tmp_path / "three" / "stats.json").read_text(encoding="utf-8"))
+    for s in (a, b):
+        s.pop("seconds"), s["boilerplate"].pop("seconds"), s.get("neardup", {}).pop("seconds", None)
+    assert a == b

@@ -72,7 +72,7 @@ def cmd_run(args) -> int:
 
     try:
         cfg = PipelineConfig.load(args.config) if args.config else PipelineConfig()
-        stats = run_pipeline(args.input, args.output, cfg)
+        stats = run_pipeline(args.input, args.output, cfg, workers=args.workers)
     except (ConfigError, OutputExistsError, FileNotFoundError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -326,9 +326,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--mode", default="mask", choices=["mask", "flag"])
 
     sp = sub.add_parser("run", help="run the cleaning pipeline on a dataset file")
-    sp.add_argument("input", help="txt, jsonl, json, csv or parquet file")
+    sp.add_argument("input", help="txt, jsonl, json, csv or parquet file (txt/jsonl/csv may be .xz/.gz/.bz2)")
     sp.add_argument("-o", "--output", required=True, help="new, empty run directory")
     sp.add_argument("-c", "--config", help="TOML config (defaults are used when omitted)")
+    sp.add_argument("-j", "--workers", type=int, default=1,
+                    help="worker processes (output is identical for any number)")
     sp.set_defaults(func=cmd_run)
 
     sp = sub.add_parser("neardup", help="remove near-duplicates from a JSONL file (MinHash LSH)")

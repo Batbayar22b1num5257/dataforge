@@ -20,16 +20,21 @@ directory. Each run directory contains:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
+import multiprocessing as mp
 import platform
 import time
 import tomllib
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from dataforge import __version__
 from dataforge import boilerplate as bp
@@ -169,18 +174,29 @@ class RecordProcessor:
         self,
         config: PipelineConfig,
         lexicon: Lexicon | None = None,
-        boilerplate: frozenset[int] | None = None,
+        boilerplate: dict[int, int] | None = None,
     ):
         self.cfg = config
         self.lexicon = lexicon
-        self.boilerplate = boilerplate or frozenset()
+        self.boilerplate = boilerplate or {}
         self.dedup = (
             ExactDeduplicator(config.dedup.ignore_case, config.dedup.ignore_punct)
             if config.dedup.exact
             else None
         )
 
-    def process(self, record: Record) -> Outcome:
+    def process(self, record: Record, ordinal: int | None = None) -> Outcome:
+        """Every step, exact dedup included (stateful: order matters)."""
+        return self.apply_dedup(self.process_stateless(record, ordinal))
+
+    def apply_dedup(self, out: Outcome) -> Outcome:
+        if out.kept and self.dedup is not None and self.dedup.is_duplicate(out.text):
+            return Outcome(False, "duplicate", out.text, out.annotations)
+        return out
+
+    def process_stateless(self, record: Record, ordinal: int | None = None) -> Outcome:
+        """Every step except exact dedup; safe to run in worker processes.
+        ``ordinal`` is the record's position in the input (boilerplate pass)."""
         cfg = self.cfg
         ann: dict[str, Any] = {}
         if record.error:
@@ -204,7 +220,7 @@ class RecordProcessor:
         lang = langid.detect(text)
 
         if self.boilerplate:
-            text, removed = bp.strip(text, self.boilerplate, cfg.boilerplate)
+            text, removed = bp.strip(text, self.boilerplate, cfg.boilerplate, ordinal)
             if removed:
                 ann["boilerplate_lines"] = removed
             if not text:
@@ -245,10 +261,54 @@ class RecordProcessor:
         if q.score < cfg.quality.min_score:
             return Outcome(False, "low_quality", text, ann)
 
-        if self.dedup is not None and self.dedup.is_duplicate(text):
-            return Outcome(False, "duplicate", text, ann)
-
         return Outcome(True, None, text, ann)
+
+
+# --- parallel execution ----------------------------------------------------------
+# Workers run the stateless steps; the parent keeps input order and applies
+# exact dedup, so the output is identical for any number of workers.
+
+_BATCH = 256
+_W: dict[str, Any] = {}
+
+
+def _batches(items: Iterable, n: int) -> Iterator[list]:
+    it = iter(items)
+    while batch := list(itertools.islice(it, n)):
+        yield batch
+
+
+def _bounded_map(pool, func: Callable, batches: Iterable[list], max_pending: int) -> Iterator:
+    """Like pool.imap, but never reads more than ``max_pending`` batches ahead
+    (imap's feeder thread would read the whole input into memory)."""
+    pending: deque = deque()
+    for batch in batches:
+        pending.append(pool.apply_async(func, (batch,)))
+        if len(pending) >= max_pending:
+            yield pending.popleft().get()
+    while pending:
+        yield pending.popleft().get()
+
+
+def _init_keys_worker(norm_cfg: dict) -> None:
+    _W["norm"] = NormalizeConfig(**norm_cfg)
+
+
+def _keys_batch(docs: list[tuple[int, str]]) -> tuple[np.ndarray, np.ndarray, int]:
+    cfg = _W["norm"]
+    keys, ords = bp.doc_keys([(i, normalize(t, cfg).text) for i, t in docs])
+    return keys, ords, len(docs)
+
+
+def _init_proc_worker(cfg_dict: dict, lexicon_path: str | None, rep_keys: np.ndarray, rep_first: np.ndarray) -> None:
+    cfg = PipelineConfig.from_dict(cfg_dict)
+    lexicon = Lexicon.load(lexicon_path) if lexicon_path else None
+    _W["proc"] = RecordProcessor(cfg, lexicon, dict(zip(rep_keys.tolist(), rep_first.tolist())))
+
+
+def _proc_batch(batch: list[tuple[int, Record]]) -> list[tuple[str, dict, Outcome]]:
+    proc = _W["proc"]
+    return [(r.id, r.meta, proc.process_stateless(r, i)) for i, r in batch]
 
 
 def _utcnow() -> str:
@@ -260,7 +320,10 @@ def run_pipeline(
     output_dir: str | Path,
     config: PipelineConfig | None = None,
     progress_every: int = 50_000,
+    workers: int = 1,
 ) -> dict[str, Any]:
+    """Run the pipeline. ``workers`` > 1 uses that many processes; the output
+    does not depend on it."""
     cfg = config or PipelineConfig()
     cfg.validate()
     input_path = Path(input_path).resolve()
@@ -293,14 +356,17 @@ def run_pipeline(
             },
             "config": cfg.to_dict(),
             "config_sha256": cfg.fingerprint(),
+            "workers": workers,
         }
         log.info("input %s (sha256 %s)", input_path, manifest["input"]["sha256"])
         log.info("config sha256 %s", manifest["config_sha256"])
 
         lexicon = None
+        lex_path_str = None
         if cfg.translit.lexicon:
             lex_path = Path(cfg.translit.lexicon).resolve()
             lexicon = Lexicon.load(lex_path)
+            lex_path_str = str(lex_path)
             manifest["lexicon"] = {"path": str(lex_path), "sha256": sha256_file(lex_path), "words": len(lexicon)}
             log.info("lexicon %s: %d words", lex_path, len(lexicon))
 
@@ -313,18 +379,24 @@ def run_pipeline(
                 txt_mode=cfg.input.txt_mode,
             )
 
-        repeated: frozenset[int] = frozenset()
+        repeated: dict[int, int] = {}
         bp_stats: dict[str, Any] | None = None
         if cfg.boilerplate.enabled:
             t0 = time.perf_counter()
             counter = bp.LineCounter()
-            for rec in records():
-                if rec.text and not rec.error:
-                    counter.add(normalize(rec.text, cfg.normalize).text)
+            # ordinals count every record, as in stage 1, so they match there
+            docs = ((i, rec.text) for i, rec in enumerate(records()) if rec.text and not rec.error)
+            if workers > 1:
+                with mp.get_context("spawn").Pool(workers, _init_keys_worker, (asdict(cfg.normalize),)) as pool:
+                    for keys, ords, n in _bounded_map(pool, _keys_batch, _batches(docs, _BATCH), workers * 4):
+                        counter.add_keys(keys, ords, n)
+            else:
+                for i, text in docs:
+                    counter.add(normalize(text, cfg.normalize).text, i)
             repeated = counter.repeated(cfg.boilerplate.min_docs)
             bp_stats = {
                 "documents": counter.docs,
-                "distinct_lines": len(counter.doc_freq),
+                "distinct_lines": counter.distinct,
                 "repeated_lines": len(repeated),
                 "seconds": round(time.perf_counter() - t0, 3),
             }
@@ -333,6 +405,20 @@ def run_pipeline(
                      bp_stats["documents"], bp_stats["distinct_lines"], len(repeated), cfg.boilerplate.min_docs)
 
         proc = RecordProcessor(cfg, lexicon, repeated)
+
+        def outcomes() -> Iterator[tuple[str, dict, Outcome]]:
+            if workers <= 1:
+                for i, rec in enumerate(records()):
+                    yield rec.id, rec.meta, proc.process_stateless(rec, i)
+                return
+            rep_keys = np.fromiter(repeated.keys(), dtype=np.uint64, count=len(repeated))
+            rep_first = np.fromiter(repeated.values(), dtype=np.uint32, count=len(repeated))
+            with mp.get_context("spawn").Pool(
+                workers, _init_proc_worker, (cfg.to_dict(), lex_path_str, rep_keys, rep_first)
+            ) as pool:
+                for batch in _bounded_map(pool, _proc_batch, _batches(enumerate(records()), _BATCH), workers * 4):
+                    yield from batch
+
         bp_removed = bp_docs = 0
         reasons: Counter = Counter()
         langs: Counter = Counter()
@@ -349,9 +435,9 @@ def run_pipeline(
         neardup_stats = None
         with JsonlWriter(output_dir / "rejected.jsonl") as rej_w:
             with JsonlWriter(stage1_path) as kept_w:
-                for rec in records():
+                for rec_id, rec_meta, out in outcomes():
                     total += 1
-                    out = proc.process(rec)
+                    out = proc.apply_dedup(out)
                     a = out.annotations
                     if "boilerplate_lines" in a:
                         bp_removed += a["boilerplate_lines"]
@@ -365,9 +451,9 @@ def run_pipeline(
                     if "quality" in a:
                         quality_hist[min(int(a["quality"] * 10), 9)] += 1
 
-                    row = {"id": rec.id, "text": out.text, **a}
-                    if rec.meta:
-                        row["meta"] = rec.meta
+                    row = {"id": rec_id, "text": out.text, **a}
+                    if rec_meta:
+                        row["meta"] = rec_meta
                     if out.kept:
                         kept += 1
                         kept_chars += len(out.text)

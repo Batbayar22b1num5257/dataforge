@@ -23,6 +23,7 @@ min_docs = 10              # a line found in this many documents is dropped (men
 keep_headings = true       # ...unless it is a short line followed by prose (a section heading)
 heading_max_words = 6
 prose_min_words = 5        # prose: this many words and ends like a sentence (. ! ? …)
+keep_first_min_words = 8   # a repeated line this long is copied content: kept in its first document
 
 [translit]
 enabled = true             # convert records detected as mn_latn to Cyrillic

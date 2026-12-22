@@ -121,3 +121,28 @@ def test_pipeline_drops_repeated_lines(tmp_path):
     assert len(kept) == 3 and all("Нүүр хуудас" not in r["text"] for r in kept)
     assert stats["rejected_by_reason"] == {"boilerplate_only": 1}
     assert stats["boilerplate"]["lines_removed"] == 8 and stats["boilerplate"]["documents_changed"] == 4
+
+
+def test_reposted_article_keeps_first_copy():
+    article = ("Улаанбаатар хотод өнөөдөр шинэ цэцэрлэгт хүрээлэн албан ёсоор нээгдэж, олон хүн цугларлаа.\n"
+               "Хотын захиргааны мэдээлснээр уг хүрээлэнд мянга гаруй мод тарьсан байна.")
+    docs = [f"Нүүр хуудас\nЭдийн засаг\n{article}" for _ in range(3)]
+    c = bp.LineCounter()
+    for i, d in enumerate(docs):
+        c.add(d, i)
+    rep = c.repeated(3)
+    cfg = bp.BoilerplateConfig()
+    first, _ = bp.strip(docs[0], rep, cfg, ordinal=0)
+    later, _ = bp.strip(docs[1], rep, cfg, ordinal=1)
+    assert first == article          # menu dropped, article kept in the first copy
+    assert later == ""               # later copies lose the repeated article
+    old, _ = bp.strip(docs[0], rep, bp.BoilerplateConfig(keep_first_min_words=0), ordinal=0)
+    assert old == ""                 # without the rule every copy vanished
+
+
+def test_counter_first_ordinal_with_worker_keys():
+    c = bp.LineCounter()
+    keys, ords = bp.doc_keys([(5, "a b\nc"), (9, "a b")])
+    c.add_keys(keys, ords, 2)
+    rep = c.repeated(2)
+    assert rep == {bp.line_key("a b"): 5} and c.distinct == 2
