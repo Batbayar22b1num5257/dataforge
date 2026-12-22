@@ -171,7 +171,7 @@ dataforge translate file data/en.jsonl -o data/en-mn.jsonl --model nllb-600m    
 dataforge export runs/wiki-007 -o dist/hf --config wikipedia
 dataforge export runs/cc100full-002 -o dist/hf --config cc100
 dataforge card --run wikipedia=runs/wiki-007 --run cc100=runs/cc100full-002 `
-    --score data/eval/v3/score.json --hf-repo batuka/mongol_clean_data -o dist/hf/README.md
+    --score data/eval/v3/score.json --hf-repo batukman/mongol_clean_data -o dist/hf/README.md
 ```
 
 Dataset card-ийн тоонуудыг ([card_template.md](src/dataforge/card_template.md)) run-ийн `stats.json`, `manifest.json` болон үнэлгээний оноогоос автоматаар бөглөнө. Card үүсгэхээс татгалзах тохиолдлууд:
