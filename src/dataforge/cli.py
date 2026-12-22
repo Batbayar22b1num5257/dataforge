@@ -339,6 +339,32 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_crossdedup(args) -> int:
+    from dataforge.crossdedup import CrossDedupError, cross_dedup
+
+    def pairs(specs, what):
+        out = []
+        for spec in specs or []:
+            name, sep, val = spec.partition("=")
+            if not sep or not name or not val:
+                raise CrossDedupError(f"{what} expects NAME=VALUE, got {spec!r}")
+            out.append((name, val))
+        return out
+
+    try:
+        sources = pairs(args.run, "--run")
+        patterns: dict[str, list[str]] = {}
+        for name, rx in pairs(args.drop_url, "--drop-url"):
+            patterns.setdefault(name, []).append(rx)
+        r = cross_dedup(sources, args.output, url_patterns=patterns, workers=args.workers,
+                        log=lambda m: print(m, file=sys.stderr))
+    except (CrossDedupError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    _print_json(r)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="dataforge", description="DataForge AI data tools for Mongolian text")
     p.add_argument("--version", action="version", version=f"dataforge {__version__}")
@@ -466,6 +492,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--config", required=True, help="config name, e.g. wikipedia or cc100")
     sp.add_argument("--shard-rows", type=int, default=100_000)
     sp.set_defaults(func=cmd_export)
+
+    sp = sub.add_parser("crossdedup", help="remove duplicates between sources cleaned in separate runs")
+    sp.add_argument("--run", action="append", required=True, metavar="NAME=DIR",
+                    help="run directories in priority order (repeat; the first is never changed)")
+    sp.add_argument("-o", "--output", required=True, help="writes OUTPUT/<name>/ for every later source")
+    sp.add_argument("--drop-url", action="append", metavar="NAME=REGEX",
+                    help="remove records of source NAME whose url matches REGEX (repeatable)")
+    sp.add_argument("-j", "--workers", type=int, default=1)
+    sp.set_defaults(func=cmd_crossdedup)
 
     sp = sub.add_parser("card", help="build the Hugging Face dataset card from runs and eval scores")
     sp.add_argument("--run", action="append", required=True, metavar="CONFIG=DIR",

@@ -10,7 +10,7 @@
 |---|---|
 | Normalization, галиг → кирилл, хэл таних, PII, чанарын оноо, яг давхардал | ✅ Хийгдсэн |
 | Ойролцоо давхардал (MinHash + LSH) | ✅ Хийгдсэн |
-| CLI (`dataforge`), 142 тест | ✅ Хийгдсэн |
+| CLI (`dataforge`), 147 тест | ✅ Хийгдсэн |
 | Галиг хөрвүүлэлтийн хэмжих хэрэгсэл, синтетик хэмжилт | ✅ Хийгдсэн |
 | Галигийг жинхэнэ хүний бичсэн текст дээр хэмжих | ⏳ Эталон бичих хуудас бэлэн, өгүүлбэр цуглуулах шаардлагатай |
 | Хүний үнэлгээний хэрэгсэл (түүвэр, тэмдэглэх хуудас, оноо) | ✅ Хийгдсэн |
@@ -36,7 +36,7 @@ cd dataforge
 python -m venv .venv
 .venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"         # dev: pytest + pyarrow
-pytest                          # 142 тест
+pytest                          # 147 тест
 ```
 
 Parquet-гүй, тестгүй хамгийн бага суулгалт: `pip install -e .`
@@ -78,6 +78,22 @@ dataforge neardup runs/news-001/kept.jsonl -o runs/news-001-nd --threshold 0.8 -
 ```
 
 Гаралт: `kept.jsonl`, `removed.jsonl` (`duplicate_of`, `similarity` талбартай), `stats.json`, `manifest.json`.
+
+### Эх сурвалж хоорондын давхардлыг хасах
+
+Run бүр зөвхөн өөрийн эх сурвалж доторх давхардлыг хасдаг. Гэтэл FineWeb-2 болон CC-100 хоёулаа Common Crawl-аас гаралтай, мөн хоёулаа Wikipedia-гийн хуулбар агуулдаг. `crossdedup` нь run-уудыг ач холбогдлын дарааллаар нь харьцуулж, хойд эх сурвалжаас өмнөхийнх нь хуулбарыг хасна:
+
+```powershell
+dataforge crossdedup --run wikipedia=runs/wiki-007 --run fineweb2=runs/fineweb2-001 `
+    --run cc100=runs/cc100full-002 -o runs/xdedup-001 -j 4 `
+    --drop-url "fineweb2=://mn\.(m\.)?wikipedia\.org/"
+```
+
+- Эхний эх сурвалжийг хэзээ ч өөрчлөхгүй.
+- Бусад эх сурвалж бүрт `runs/xdedup-001/<нэр>/` гэсэн шинэ run хавтас үүснэ. `eval sample`, `export`, `card` түүн дээр шууд ажиллана.
+- Хасагдсан бичлэгүүд `rejected.jsonl`-д нэмэгдэнэ. `cross_duplicate` шалтгаантай бол аль эх сурвалжийн аль бичлэгийн хуулбар болохыг (`duplicate_of`, `duplicate_source`, `similarity`) заана. `url_pattern` шалтгаантай бол таарсан загварыг заана.
+- Нэг эх сурвалж доторх давхардлыг дахин хасахгүй, учир нь run өөрөө үүнийг хийсэн.
+- MinHash-ийн тохиргоог run-уудын manifest-ээс авна. Run-ууд өөр тохиргоотой бол ажиллахаас татгалзана.
 
 ### Хүний үнэлгээ
 
