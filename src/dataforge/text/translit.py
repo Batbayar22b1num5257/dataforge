@@ -47,6 +47,8 @@ DEFAULT_KEEP_WORDS = frozenset({
     "android", "iphone", "covid", "vs", "etc", "http", "https", "www",
 })
 
+ACRONYM_MIN_FREQ = 20
+
 _TOKEN_RE = re.compile(
     r"(?P<protected>https?://\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|[@#]\w+)"
     r"|(?P<word>[A-Za-zÖÜöü]+)"
@@ -86,6 +88,9 @@ def _local_harmony(pos: int, marks: list[tuple[int, str]]) -> str | None:
 
 def _segments(word: str, scheme: str) -> list[tuple[str, ...]]:
     """Split a lowercase Latin word into Cyrillic options; option 0 is the rule default."""
+    if word in ("ni", "n"):
+        # the particle "нь" is far more common than "ни"; chat shortens it to "n"
+        return [("нь", "ни")] if word == "ni" else [("нь", "н")]
     marks = _harmony_marks(word)
     segs: list[tuple[str, ...]] = []
     n = len(word)
@@ -104,6 +109,10 @@ def _segments(word: str, scheme: str) -> list[tuple[str, ...]]:
         if word.startswith("shch", i):
             segs.append(("щ",))
             i += 4
+            continue
+        if word[i:i + 2] == "ts":
+            segs.append(("ц", "тс"))  # "örtsön" = өртсөн
+            i += 2
             continue
         if word[i:i + 2] in _CONSONANT_DIGRAPHS:
             segs.append((_CONSONANT_DIGRAPHS[word[i:i + 2]],))
@@ -125,18 +134,28 @@ def _segments(word: str, scheme: str) -> list[tuple[str, ...]]:
             elif scheme == "official":
                 segs.append(("ы",))
             else:
-                # Chat writers use "y" for both у and ү (they look alike).
+                # Chat writers use "y" for both у and ү (they look alike), and
+                # some for ы after a consonant ("saryn").
                 h = _local_harmony(i, marks)
-                segs.append(("у", "ү") if h == "back" else ("ү", "у"))
+                opts = ("у", "ү") if h == "back" else ("ү", "у")
+                if (i == 0 or prev_latin() not in _VOWELS) and h != "front":
+                    opts += ("ы",)
+                segs.append(opts)
             i += 1
             continue
 
         if c == "i":
             if nxt == "i":
                 h = _local_harmony(i, marks)
-                if h == "front" or last_cyr() in _II_AFTER or not segs:
+                if not segs and scheme == "chat" and h != "front":
+                    # a suffix split off a number or acronym: "2020-iin" = "2020-ын"
+                    segs.append(("ий", "ы"))
+                elif h == "front" or not segs or scheme == "official":
                     segs.append(("ий",))
-                elif scheme == "official":
+                elif last_cyr() in "гк":
+                    # "багийн" but "даргын": the stem decides, so ask the lexicon
+                    segs.append(("ий", "ы"))
+                elif last_cyr() in _II_AFTER:
                     segs.append(("ий",))
                 else:
                     segs.append(("ы", "ий"))
@@ -144,6 +163,14 @@ def _segments(word: str, scheme: str) -> list[tuple[str, ...]]:
                 continue
             if prev_latin() in _I_DIPHTHONG_BASE and (not nxt or nxt not in _VOWELS):
                 segs.append(("й",))
+            elif i > 0 and prev_latin() not in _VOWELS and nxt not in _VOWELS:
+                # Soft sign is written "i" too ("khuuli" = хууль, "amidral" =
+                # амьдрал); chat also writes ы as "i" ("ulsin"). Only a lexicon
+                # picks these over "и".
+                opts = ("и", "ь")
+                if scheme == "chat" and _local_harmony(i, marks) != "front":
+                    opts += ("ы",)
+                segs.append(opts)
             else:
                 segs.append(("и",))
             i += 1
@@ -176,13 +203,29 @@ def _restore_case(src: str, dst: str) -> str:
     return dst
 
 
+def candidates(word: str, scheme: str = "chat", max_candidates: int = 1024) -> list[str] | None:
+    """Every lowercase Cyrillic spelling the rules can produce for ``word``.
+
+    Returns None when there are more than ``max_candidates`` combinations.
+    """
+    segs = _segments(word.lower(), scheme)
+    combos = 1
+    for seg in segs:
+        combos *= len(seg)
+    if combos > max_candidates:
+        return None
+    return ["".join(parts) for parts in itertools.product(*segs)]
+
+
 def transliterate_word(
     word: str,
     scheme: str = "chat",
     lexicon: Lexicon | None = None,
-    max_candidates: int = 256,
+    max_candidates: int = 1024,
 ) -> tuple[str, bool, bool]:
     """Return (cyrillic, was_ambiguous, resolved_by_lexicon)."""
+    if word == "N":
+        return "Н", False, False  # an initial ("N. Bat"), not the particle "n" = нь
     segs = _segments(word.lower(), scheme)
     default = "".join(s[0] for s in segs)
     ambiguous = any(len(s) > 1 for s in segs)
@@ -232,7 +275,15 @@ def transliterate(
         if word.lower() in keep_words:
             return word
         if not all_caps_text and 2 <= len(word) <= 4 and word.isupper():
-            return word
+            # Latin acronyms ("UB", "IT") stay; Cyrillic ones typed in Latin
+            # ("MAN" = МАН) are converted only when the lexicon knows them well.
+            if lexicon is None:
+                return word
+            cyr = transliterate_word(word.lower(), scheme, lexicon)[0]
+            if lexicon.freq(cyr) < ACRONYM_MIN_FREQ:
+                return word
+            result.words += 1
+            return cyr.upper()
         out, amb, res = transliterate_word(word, scheme, lexicon)
         result.words += 1
         result.ambiguous += amb

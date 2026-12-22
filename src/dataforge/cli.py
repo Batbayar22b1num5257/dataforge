@@ -184,6 +184,59 @@ def cmd_lexicon_build(args) -> int:
     return 0
 
 
+def cmd_galig_synth(args) -> int:
+    from dataforge.io import iter_records
+    from dataforge.text.translit_eval import synthesize
+
+    out = Path(args.output)
+    if out.exists():
+        print(f"error: {out} already exists; refusing to overwrite", file=sys.stderr)
+        return 2
+    styles = [s.strip() for s in args.styles.split(",") if s.strip()]
+
+    def texts():
+        for path in args.inputs:
+            for rec in iter_records(path, text_field=args.text_field):
+                if rec.text:
+                    yield rec.text
+
+    pairs = synthesize(texts(), args.n, styles=styles, seed=args.seed)
+    with open(out, "x", encoding="utf-8", newline="\n") as f:
+        for pair in pairs:
+            f.write(json.dumps(pair, ensure_ascii=False) + "\n")
+    print(f"wrote {len(pairs)} pairs ({len(pairs) // max(len(styles), 1)} sentences x {styles}) to {out}",
+          file=sys.stderr)
+    return 0
+
+
+def cmd_galig_score(args) -> int:
+    from dataforge.text.lexicon import Lexicon
+    from dataforge.text.translit_eval import evaluate, load_pairs
+
+    pairs = []
+    for path in args.refs:
+        pairs.extend(load_pairs(path))
+    runs = {"rules": None}
+    if args.lexicon:
+        runs["lexicon"] = Lexicon.load(args.lexicon)
+    report = {name: evaluate(pairs, lex, case_sensitive=args.case_sensitive, top=args.top)
+              for name, lex in runs.items()}
+
+    print(f"{'setup':<8} {'group':<16} {'sent':>6} {'CER':>7} {'WER':>7} {'exact':>7}  errors", file=sys.stderr)
+    for name, rep in report.items():
+        for group, g in rep["groups"].items():
+            fmt = lambda x: "-" if x is None else f"{x:.3f}"
+            print(f"{name:<8} {group:<16} {g['sentences']:>6} {fmt(g['cer']):>7} {fmt(g['wer']):>7} "
+                  f"{fmt(g['sentence_exact']):>7}  {g['word_errors_by_kind']}", file=sys.stderr)
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    if args.output:
+        with open(args.output, "x", encoding="utf-8", newline="\n") as f:
+            f.write(text + "\n")
+    else:
+        print(text)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="dataforge", description="DataForge AI data tools for Mongolian text")
     p.add_argument("--version", action="version", version=f"dataforge {__version__}")
@@ -244,6 +297,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("sample", help="sample directory (with key.jsonl)")
     sp.add_argument("labels", nargs="+", help="labels-*.jsonl files exported from annotate.html")
     sp.set_defaults(func=cmd_eval_score)
+
+    gp = sub.add_parser("galig", help="measure galig -> Cyrillic transliteration")
+    gsub = gp.add_subparsers(dest="galig_command", required=True)
+    sp = gsub.add_parser("synth", help="make synthetic galig/Cyrillic pairs from Cyrillic text")
+    sp.add_argument("inputs", nargs="+", help="Cyrillic text files (jsonl, txt, parquet, ...)")
+    sp.add_argument("-o", "--output", required=True)
+    sp.add_argument("-n", type=int, default=1000, help="sentences to sample")
+    sp.add_argument("--styles", default="chat,official", help="comma-separated: chat, official")
+    sp.add_argument("--seed", type=int, default=7)
+    sp.add_argument("--text-field", default="text")
+    sp.set_defaults(func=cmd_galig_synth)
+    sp = gsub.add_parser("score", help="score transliteration against reference pairs")
+    sp.add_argument("refs", nargs="+", help="JSONL files with 'latin' and 'cyrillic' fields")
+    sp.add_argument("--lexicon", help="also score with this lexicon TSV")
+    sp.add_argument("--case-sensitive", action="store_true")
+    sp.add_argument("--top", type=int, default=25, help="rows in the error lists")
+    sp.add_argument("-o", "--output", help="write the JSON report here (default stdout)")
+    sp.set_defaults(func=cmd_galig_score)
 
     lp = sub.add_parser("lexicon", help="word-frequency lexicon tools")
     lsub = lp.add_subparsers(dest="lexicon_command", required=True)
