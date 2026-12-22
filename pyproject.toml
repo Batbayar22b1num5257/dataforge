@@ -15,6 +15,7 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 parquet = ["pyarrow>=14"]
+translate = ["torch>=2.4", "transformers>=4.45", "sentencepiece>=0.2", "sacrebleu>=2.4"]
 dev = ["pytest>=8", "pyarrow>=14"]
 
 [project.scripts]

@@ -27,7 +27,10 @@ MN_STOPWORDS = frozenset(
 # "он" is left out: in Mongolian it means "year" ("2016 он").
 RU_STOPWORDS = frozenset(
     "и в не на что с по как это она они мы вы я к но за из от о для же бы так "
-    "все его был была было то у а при уже или если только".split()
+    "все его был была было то у а при уже или если только "
+    # frequent words that are not Mongolian words either
+    "будет будут очень также может можно после более который которые которая "
+    "году года время сообщили сказал между через свой своей себя где когда тоже".split()
 )
 KK_STOPWORDS = frozenset("және бұл мен үшін деп бар жоқ осы сол да де".split())
 MN_LATN_STOPWORDS = frozenset(

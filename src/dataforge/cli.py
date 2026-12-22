@@ -258,6 +258,51 @@ def cmd_galig_score(args) -> int:
     return 0
 
 
+def cmd_translate_text(args) -> int:
+    from dataforge.translate import Translator, check_translation
+
+    texts = [args.text] if args.text else [ln for ln in sys.stdin.read().splitlines() if ln.strip()]
+    tr = Translator(args.model, beams=args.beams, threads=args.threads)
+    for src, hyp in zip(texts, tr.translate(texts)):
+        flags = check_translation(src, hyp)
+        print(hyp + (f"\t# {','.join(flags)}" if flags else ""))
+    return 0
+
+
+def cmd_translate_file(args) -> int:
+    from dataforge.translate import translate_file
+
+    def progress(c):
+        print(f"\rtranslated {c.get('translated', 0)}, flagged {c.get('flagged', 0)}", end="", file=sys.stderr)
+
+    try:
+        counts = translate_file(args.input, args.output, args.model, text_field=args.text_field,
+                                id_field=args.id_field, beams=args.beams, batch_size=args.batch_size,
+                                threads=args.threads, resume=args.resume, limit=args.limit, progress=progress)
+    except FileExistsError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"\n{counts}", file=sys.stderr)
+    return 0
+
+
+def cmd_translate_eval(args) -> int:
+    from dataforge.translate import evaluate_model
+
+    for model in args.models:
+        out = Path(args.output) / model if len(args.models) > 1 else Path(args.output)
+        try:
+            r = evaluate_model(model, args.flores, out, split=args.split, limit=args.limit,
+                               beams=args.beams, batch_size=args.batch_size, threads=args.threads)
+        except FileExistsError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        print(f"{r.model:<16} chrF++ {r.scores['chrf++']:6.2f}  BLEU {r.scores['bleu']:6.2f}  "
+              f"flagged {r.flagged_share:.1%}  {r.sentences_per_second:.2f} sent/s  "
+              f"[{r.license}{'' if r.commercial_use else ', non-commercial'}]", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="dataforge", description="DataForge AI data tools for Mongolian text")
     p.add_argument("--version", action="version", version=f"dataforge {__version__}")
@@ -343,6 +388,39 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--top", type=int, default=25, help="rows in the error lists")
     sp.add_argument("-o", "--output", help="write the JSON report here (default stdout)")
     sp.set_defaults(func=cmd_galig_score)
+
+    tp = sub.add_parser("translate", help="English -> Mongolian machine translation")
+    tsub = tp.add_subparsers(dest="translate_command", required=True)
+    from dataforge.translate import MODELS
+
+    sp = tsub.add_parser("text", help="translate one sentence (or stdin lines)")
+    sp.add_argument("text", nargs="?")
+    sp.add_argument("--model", default="nllb-600m", choices=sorted(MODELS))
+    sp.add_argument("--beams", type=int, default=4)
+    sp.add_argument("--threads", type=int)
+    sp.set_defaults(func=cmd_translate_text)
+    sp = tsub.add_parser("file", help="translate a dataset (jsonl, txt, csv, parquet) to JSONL")
+    sp.add_argument("input")
+    sp.add_argument("-o", "--output", required=True)
+    sp.add_argument("--model", default="nllb-600m", choices=sorted(MODELS))
+    sp.add_argument("--text-field", default="text")
+    sp.add_argument("--id-field")
+    sp.add_argument("--beams", type=int, default=4)
+    sp.add_argument("--batch-size", type=int, default=8)
+    sp.add_argument("--threads", type=int)
+    sp.add_argument("--limit", type=int, help="only the first N records")
+    sp.add_argument("--resume", action="store_true", help="continue an interrupted output file")
+    sp.set_defaults(func=cmd_translate_file)
+    sp = tsub.add_parser("eval", help="score models on FLORES-200 (en -> khk_Cyrl)")
+    sp.add_argument("models", nargs="+", choices=sorted(MODELS))
+    sp.add_argument("--flores", required=True, help="directory with flores200_dataset/")
+    sp.add_argument("-o", "--output", required=True, help="output directory (one subdirectory per model)")
+    sp.add_argument("--split", default="devtest", choices=["dev", "devtest"])
+    sp.add_argument("--limit", type=int, help="only the first N sentences")
+    sp.add_argument("--beams", type=int, default=4)
+    sp.add_argument("--batch-size", type=int, default=8)
+    sp.add_argument("--threads", type=int)
+    sp.set_defaults(func=cmd_translate_eval)
 
     lp = sub.add_parser("lexicon", help="word-frequency lexicon tools")
     lsub = lp.add_subparsers(dest="lexicon_command", required=True)
