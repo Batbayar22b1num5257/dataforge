@@ -24,7 +24,7 @@ dataforge = "dataforge.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dataforge = ["annotate.html"]
+dataforge = ["annotate.html", "galig_write.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -17,6 +17,13 @@ fix_mongolian_chars = true # ѳ/ӧ/ɵ -> ө, ӱ -> ү
 fix_homoglyphs = true      # "Mонгол" (Latin M) -> "Монгол"
 collapse_whitespace = true
 
+[boilerplate]
+enabled = true             # first pass counts lines repeated across documents
+min_docs = 10              # a line found in this many documents is dropped (menus, footers, tags)
+keep_headings = true       # ...unless it is a short line followed by prose (a section heading)
+heading_max_words = 6
+prose_min_words = 5        # prose: this many words and ends like a sentence (. ! ? …)
+
 [translit]
 enabled = true             # convert records detected as mn_latn to Cyrillic
 scheme = "auto"            # auto | chat | official

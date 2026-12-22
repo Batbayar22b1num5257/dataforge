@@ -23,12 +23,15 @@ Metrics, all compared case-insensitively by default:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from datetime import datetime, timezone
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -184,8 +187,12 @@ def load_pairs(path: str | Path) -> list[dict[str, str]]:
                 obj = json.loads(line)
             except json.JSONDecodeError as e:
                 raise ValueError(f"{path}:{lineno}: not JSON ({e})") from None
-            if not isinstance(obj.get("latin"), str) or not isinstance(obj.get("cyrillic"), str):
+            if not obj.get("skip") and (
+                not isinstance(obj.get("latin"), str) or not isinstance(obj.get("cyrillic"), str)
+            ):
                 raise ValueError(f"{path}:{lineno}: needs string fields 'latin' and 'cyrillic'")
+            if obj.get("skip"):
+                continue  # the writer marked it as not Mongolian / unclear
             obj.setdefault("id", str(lineno))
             obj.setdefault("style", "real")
             pairs.append(obj)
@@ -276,3 +283,69 @@ def evaluate(
         "groups": {name: t.report(top) for name, t in tallies.items()},
         "worst_sentences": [dict(item, cer=round(c, 3)) for c, item in worst[:top]],
     }
+
+
+# --- writing real references --------------------------------------------------
+
+def galig_lines(texts: Iterable[str], min_latin_share: float = 0.6, max_chars: int = 500) -> Iterator[str]:
+    """Lines that are mostly Latin letters, deduplicated (case-insensitive)."""
+    seen: set[str] = set()
+    for text in texts:
+        for line in text.splitlines():
+            line = " ".join(line.split())
+            letters = [c for c in line if c.isalpha()]
+            if len(letters) < 3 or len(line) > max_chars:
+                continue
+            if sum("a" <= c.lower() <= "z" or c in "öüÖÜ" for c in letters) / len(letters) < min_latin_share:
+                continue
+            key = line.casefold()
+            if key not in seen:
+                seen.add(key)
+                yield line
+
+
+def make_sheet(
+    texts: Iterable[str],
+    out_dir: str | Path,
+    limit: int | None = None,
+    seed: int | None = None,
+    source: str = "",
+) -> dict[str, Any]:
+    """Write items.jsonl, write.html and manifest.json for hand-written references.
+
+    The page shows only the Latin text: pre-filling the tool's own output would
+    anchor the writer to it and inflate the score.
+    """
+    out_dir = Path(out_dir)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise FileExistsError(f"{out_dir} is not empty; refusing to overwrite")
+    lines = list(galig_lines(texts))
+    total = len(lines)
+    if seed is not None:
+        random.Random(seed).shuffle(lines)
+    if limit is not None:
+        lines = lines[:limit]
+    if not lines:
+        raise ValueError("no Latin-script lines found")
+    sheet_id = hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
+    items = [{"id": f"g{n + 1:04d}", "latin": line} for n, line in enumerate(lines)]
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / "items.jsonl", "x", encoding="utf-8", newline="\n") as f:
+        for item in items:
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+    template = resources.files("dataforge").joinpath("galig_write.html").read_text(encoding="utf-8")
+    payload = json.dumps({"sheet_id": sheet_id, "items": items}, ensure_ascii=False).replace("</", "<\\/")
+    with open(out_dir / "write.html", "x", encoding="utf-8", newline="\n") as f:
+        f.write(template.replace("/*__DATA__*/null", payload))
+    manifest = {
+        "sheet_id": sheet_id,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": source,
+        "candidate_lines": total,
+        "items": len(items),
+        "seed": seed,
+    }
+    with open(out_dir / "manifest.json", "x", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+    return manifest

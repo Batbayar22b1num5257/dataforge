@@ -1,3 +1,4 @@
+import json
 from dataforge.dedup import ExactDeduplicator, canonical
 from dataforge.quality import evaluate
 
@@ -66,3 +67,57 @@ def test_list_heavy_article_with_prose_is_kept():
                "Дижитал маркетинг\nВирус маркетинг\nКонтент маркетинг\nИмэйл маркетинг\nБрэнд маркетинг\nШууд маркетинг")
     r = evaluate(article)
     assert "menu_like" in r.issues and r.score >= 0.5
+
+
+# --- boilerplate lines -----------------------------------------------------------
+
+from dataforge import boilerplate as bp
+
+
+def _repeated(*texts, min_docs=2):
+    c = bp.LineCounter()
+    for t in texts:
+        c.add(t)
+    return c.repeated(min_docs)
+
+
+def test_line_key_ignores_case_digits_and_spacing():
+    assert bp.line_key("3 өдрийн  өмнө") == bp.line_key("12 Өдрийн өмнө")
+    assert bp.line_key("   ") is None
+
+
+def test_counts_documents_not_occurrences():
+    rep = _repeated("Нүүр хуудас\nНүүр хуудас\nНэг мэдээ", "Өөр мэдээ")
+    assert bp.line_key("Нүүр хуудас") not in rep
+
+
+def test_strip_menus_keeps_headings_before_prose():
+    cfg = bp.BoilerplateConfig()
+    a = "Нүүр хуудас\nЭдийн засаг\nУлс төр\n\nНамтар\nТэрээр 1950 онд Улаанбаатар хотод төрж, сургуулиа төгссөн.\nХолбоо барих"
+    b = "Нүүр хуудас\nЭдийн засаг\nУлс төр\n\nНамтар\nЭнэ хүн 1962 онд Дархан хотод төрсөн бөгөөд багш болжээ.\nХолбоо барих"
+    rep = _repeated(a, b)
+    text, removed = bp.strip(a, rep, cfg)
+    assert text == "Намтар\nТэрээр 1950 онд Улаанбаатар хотод төрж, сургуулиа төгссөн."
+    assert removed == 4
+    text, _ = bp.strip(a, rep, bp.BoilerplateConfig(keep_headings=False))
+    assert not text.startswith("Намтар")
+
+
+def test_pipeline_drops_repeated_lines(tmp_path):
+    from dataforge.pipeline import PipelineConfig, run_pipeline
+    body = [
+        "Монгол улсын эдийн засаг энэ онд өссөн гэж мэргэжилтнүүд үзэж байна.",
+        "Улаанбаатар хотод шинэ сургууль барих ажил энэ сард эхэлжээ.",
+        "Говь-Алтай аймагт малчид өвөлжилтөө амжилттай давж байна.",
+    ]
+    docs = [f"Нүүр хуудас\nХолбоо барих\n{t} {t}" for t in body] + ["Нүүр хуудас\nХолбоо барих"]
+    src = tmp_path / "in.jsonl"
+    src.write_text("".join(json.dumps({"text": d}, ensure_ascii=False) + "\n" for d in docs), encoding="utf-8")
+    cfg = PipelineConfig.from_dict({
+        "boilerplate": {"min_docs": 3}, "quality": {"min_prose_chars": 0}, "neardup": {"enabled": False},
+    })
+    stats = run_pipeline(src, tmp_path / "run", cfg)
+    kept = [json.loads(l) for l in open(tmp_path / "run" / "kept.jsonl", encoding="utf-8")]
+    assert len(kept) == 3 and all("Нүүр хуудас" not in r["text"] for r in kept)
+    assert stats["rejected_by_reason"] == {"boilerplate_only": 1}
+    assert stats["boilerplate"]["lines_removed"] == 8 and stats["boilerplate"]["documents_changed"] == 4

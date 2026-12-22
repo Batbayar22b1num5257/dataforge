@@ -130,3 +130,39 @@ def test_acronyms_need_lexicon_support():
 
 def test_romanize_caps_words():
     assert romanize("ХҮН УИХ Шинэ", "official") == "KHÜN UIKH Shine"
+
+
+def test_galig_lines_filters_and_dedups():
+    from dataforge.text.translit_eval import galig_lines
+    text = "sain baina uu\nСайн байна уу\nSain  baina uu\nok\nmargaash uulzii </script>\n"
+    assert list(galig_lines([text])) == ["sain baina uu", "margaash uulzii </script>"]
+
+
+def test_make_sheet_and_round_trip(tmp_path):
+    from dataforge.text.translit_eval import make_sheet
+    out = tmp_path / "sheet"
+    m = make_sheet(["sain baina uu\nmargaash uulzii </script>\nhello world"], out, seed=1)
+    assert m["items"] == 3
+    html = (out / "write.html").read_text(encoding="utf-8")
+    assert "</script>\"" not in html and "<\\/script>" in html
+    assert "/*__DATA__*/" not in html
+    with pytest.raises(FileExistsError):
+        make_sheet(["sain uu"], out)
+
+    # what write.html exports is what galig score reads
+    refs = tmp_path / "refs.jsonl"
+    refs.write_text(
+        '{"id": "g0001", "latin": "sain baina uu", "cyrillic": "сайн байна уу", "style": "real", "writer": "a"}\n'
+        '{"id": "g0002", "latin": "hello world", "skip": true, "skip_reason": "not_mongolian", "writer": "a"}\n',
+        encoding="utf-8")
+    pairs = load_pairs(refs)
+    assert [p["id"] for p in pairs] == ["g0001"]
+    assert evaluate(pairs)["groups"]["style:real"]["wer"] == 0
+
+
+def test_cli_sheet(tmp_path):
+    src = tmp_path / "galig.txt"
+    src.write_text("bi margaash irne\nchi hezee ireh ve\n", encoding="utf-8")
+    assert main(["galig", "sheet", str(src), "-o", str(tmp_path / "s")]) == 0
+    assert (tmp_path / "s" / "write.html").exists()
+    assert main(["galig", "sheet", str(src), "-o", str(tmp_path / "s")]) == 2

@@ -1,7 +1,8 @@
 """Configurable, reproducible cleaning pipeline.
 
+    (first pass) count lines repeated across documents
     raw record
-      -> normalize -> language ID -> (galig -> Cyrillic) -> PII scrub
+      -> normalize -> language ID -> drop repeated lines (menus, footers) -> (galig -> Cyrillic) -> PII scrub
       -> length filter -> language filter -> quality filter -> exact dedup
       -> (second pass) near-duplicate removal with MinHash LSH
       -> kept.jsonl | rejected.jsonl
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from dataforge import __version__
+from dataforge import boilerplate as bp
 from dataforge.dedup import ExactDeduplicator
 from dataforge.io import JsonlWriter, Record, iter_records, sha256_file
 from dataforge.neardup import NearDupConfig, deduplicate_jsonl
@@ -88,6 +90,7 @@ class DedupConfig:
 class PipelineConfig:
     input: InputConfig = field(default_factory=InputConfig)
     normalize: NormalizeConfig = field(default_factory=NormalizeConfig)
+    boilerplate: bp.BoilerplateConfig = field(default_factory=bp.BoilerplateConfig)
     translit: TranslitConfig = field(default_factory=TranslitConfig)
     pii: PIIConfig = field(default_factory=PIIConfig)
     filter: FilterConfig = field(default_factory=FilterConfig)
@@ -132,6 +135,8 @@ class PipelineConfig:
             raise ConfigError("filter.min_chars is larger than filter.max_chars")
         if not 0.0 <= self.quality.min_score <= 1.0:
             raise ConfigError("quality.min_score must be between 0 and 1")
+        if self.boilerplate.min_docs < 2:
+            raise ConfigError("boilerplate.min_docs must be at least 2")
 
 
 def _build_section(section_cls, data, name):
@@ -160,9 +165,15 @@ class Outcome:
 class RecordProcessor:
     """Applies the pipeline to one record at a time. Stateful because of dedup."""
 
-    def __init__(self, config: PipelineConfig, lexicon: Lexicon | None = None):
+    def __init__(
+        self,
+        config: PipelineConfig,
+        lexicon: Lexicon | None = None,
+        boilerplate: frozenset[int] | None = None,
+    ):
         self.cfg = config
         self.lexicon = lexicon
+        self.boilerplate = boilerplate or frozenset()
         self.dedup = (
             ExactDeduplicator(config.dedup.ignore_case, config.dedup.ignore_punct)
             if config.dedup.exact
@@ -186,7 +197,19 @@ class RecordProcessor:
         if not text:
             return Outcome(False, "empty", text, ann)
 
+        # Language is detected before boilerplate removal: menus and category
+        # tags are written in the site's language, and without them articles
+        # whose body is short and full of Latin names or references looked
+        # "mixed" (34 Mongolian Wikipedia articles in run-006).
         lang = langid.detect(text)
+
+        if self.boilerplate:
+            text, removed = bp.strip(text, self.boilerplate, cfg.boilerplate)
+            if removed:
+                ann["boilerplate_lines"] = removed
+            if not text:
+                return Outcome(False, "boilerplate_only", text, ann)
+
         if lang.lang == "mn_latn" and cfg.translit.enabled:
             tr = transliterate(text, scheme=cfg.translit.scheme, lexicon=self.lexicon)
             text = tr.text
@@ -281,7 +304,36 @@ def run_pipeline(
             manifest["lexicon"] = {"path": str(lex_path), "sha256": sha256_file(lex_path), "words": len(lexicon)}
             log.info("lexicon %s: %d words", lex_path, len(lexicon))
 
-        proc = RecordProcessor(cfg, lexicon)
+        def records():
+            return iter_records(
+                input_path,
+                fmt=cfg.input.format,
+                text_field=cfg.input.text_field,
+                id_field=cfg.input.id_field,
+                txt_mode=cfg.input.txt_mode,
+            )
+
+        repeated: frozenset[int] = frozenset()
+        bp_stats: dict[str, Any] | None = None
+        if cfg.boilerplate.enabled:
+            t0 = time.perf_counter()
+            counter = bp.LineCounter()
+            for rec in records():
+                if rec.text and not rec.error:
+                    counter.add(normalize(rec.text, cfg.normalize).text)
+            repeated = counter.repeated(cfg.boilerplate.min_docs)
+            bp_stats = {
+                "documents": counter.docs,
+                "distinct_lines": len(counter.doc_freq),
+                "repeated_lines": len(repeated),
+                "seconds": round(time.perf_counter() - t0, 3),
+            }
+            del counter
+            log.info("boilerplate pass: %d documents, %d distinct lines, %d repeated in >= %d documents",
+                     bp_stats["documents"], bp_stats["distinct_lines"], len(repeated), cfg.boilerplate.min_docs)
+
+        proc = RecordProcessor(cfg, lexicon, repeated)
+        bp_removed = bp_docs = 0
         reasons: Counter = Counter()
         langs: Counter = Counter()
         normalize_changes: Counter = Counter()
@@ -297,16 +349,13 @@ def run_pipeline(
         neardup_stats = None
         with JsonlWriter(output_dir / "rejected.jsonl") as rej_w:
             with JsonlWriter(stage1_path) as kept_w:
-                for rec in iter_records(
-                    input_path,
-                    fmt=cfg.input.format,
-                    text_field=cfg.input.text_field,
-                    id_field=cfg.input.id_field,
-                    txt_mode=cfg.input.txt_mode,
-                ):
+                for rec in records():
                     total += 1
                     out = proc.process(rec)
                     a = out.annotations
+                    if "boilerplate_lines" in a:
+                        bp_removed += a["boilerplate_lines"]
+                        bp_docs += 1
                     if "lang" in a:
                         langs[a["lang"]] += 1
                     normalize_changes.update(a.get("normalize", {}))
@@ -367,6 +416,8 @@ def run_pipeline(
             "quality_histogram": {f"{i / 10:.1f}-{(i + 1) / 10:.1f}": c for i, c in enumerate(quality_hist)},
             "seconds": round(elapsed, 3),
         }
+        if bp_stats is not None:
+            stats["boilerplate"] = {**bp_stats, "lines_removed": bp_removed, "documents_changed": bp_docs}
         if neardup_stats is not None:
             stats["neardup"] = asdict(neardup_stats)
         manifest["finished_at"] = _utcnow()

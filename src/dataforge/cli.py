@@ -209,6 +209,27 @@ def cmd_galig_synth(args) -> int:
     return 0
 
 
+def cmd_galig_sheet(args) -> int:
+    from dataforge.io import iter_records
+    from dataforge.text.translit_eval import make_sheet
+
+    def texts():
+        for path in args.inputs:
+            for rec in iter_records(path, text_field=args.text_field):
+                if rec.text:
+                    yield rec.text
+
+    try:
+        m = make_sheet(texts(), args.output, limit=args.limit, seed=args.seed,
+                       source=", ".join(str(Path(p).resolve()) for p in args.inputs))
+    except (FileExistsError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"wrote {m['items']} of {m['candidate_lines']} Latin-script lines to {args.output} "
+          f"(sheet {m['sheet_id']}); open write.html in a browser", file=sys.stderr)
+    return 0
+
+
 def cmd_galig_score(args) -> int:
     from dataforge.text.lexicon import Lexicon
     from dataforge.text.translit_eval import evaluate, load_pairs
@@ -308,6 +329,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", type=int, default=7)
     sp.add_argument("--text-field", default="text")
     sp.set_defaults(func=cmd_galig_synth)
+    sp = gsub.add_parser("sheet", help="make a page for writing Cyrillic references by hand")
+    sp.add_argument("inputs", nargs="+", help="galig text: .txt (one sentence per line), .jsonl, ...")
+    sp.add_argument("-o", "--output", required=True, help="output directory")
+    sp.add_argument("--limit", type=int, help="keep at most this many lines")
+    sp.add_argument("--seed", type=int, help="shuffle lines with this seed before --limit")
+    sp.add_argument("--text-field", default="text")
+    sp.set_defaults(func=cmd_galig_sheet)
     sp = gsub.add_parser("score", help="score transliteration against reference pairs")
     sp.add_argument("refs", nargs="+", help="JSONL files with 'latin' and 'cyrillic' fields")
     sp.add_argument("--lexicon", help="also score with this lexicon TSV")

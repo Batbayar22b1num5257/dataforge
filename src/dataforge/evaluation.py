@@ -31,7 +31,7 @@ from typing import Any
 
 # Rejection reasons a human can judge from the text alone. Exact duplicates are
 # redundant by construction and are not sampled.
-DOC_REASONS = ("language", "low_quality", "too_short", "too_long", "too_few_words")
+DOC_REASONS = ("language", "low_quality", "too_short", "too_long", "too_few_words", "boilerplate_only")
 QUALITY_LABELS = ("good", "bad", "unsure")
 LANG_LABELS = ("mn", "other", "mixed")
 PAIR_LABELS = ("same", "template", "different")
