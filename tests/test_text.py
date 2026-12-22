@@ -202,3 +202,12 @@ def test_wiki_table_lines_removed():
 def test_mongolian_title_abbreviations_are_not_russian():
     text = "Шөвгийн барилдаан: а.а Б.Батболд - з.б Ц.Нямдорж, ц.н Х.Мэндбаяр - а.н С.Ганбат"
     assert langid.detect(text).lang == "mn"
+
+
+def test_mongolian_article_with_english_bibliography_is_mn():
+    lead = ("Поль Дирак нь Английн онолын физикч байв. Тэрээр квант механик, квант электродинамикийн "
+            "үндсийг тавихад томоохон хувь нэмэр оруулсан бөгөөд 1933 онд Нобелийн шагнал хүртжээ. ") * 3
+    refs = "\n".join(f"Farmelo, G. The Strangest Man: the hidden life of Paul Dirac, vol {i}. London: Faber and Faber, 2009."
+                     for i in range(15))
+    assert langid.detect(lead + "\n\nЭшлэл\n" + refs).lang == "mn"
+    assert langid.detect(refs).lang == "en"

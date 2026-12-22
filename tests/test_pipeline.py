@@ -40,7 +40,8 @@ def dataset(tmp_path):
 
 def test_full_run(dataset, tmp_path):
     original_bytes = dataset.read_bytes()
-    cfg = PipelineConfig.from_dict({"input": {"id_field": "id"}})
+    # Fixture texts are single short sentences; the prose rule is tested separately.
+    cfg = PipelineConfig.from_dict({"input": {"id_field": "id"}, "quality": {"min_prose_chars": 0}})
     out = tmp_path / "run1"
     stats = run_pipeline(dataset, out, cfg)
 

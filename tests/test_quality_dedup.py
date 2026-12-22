@@ -50,3 +50,19 @@ def test_headings_between_paragraphs_are_not_a_menu():
     stub = ("Тунис бол Тунис улсын нийслэл, нэг сая орчим хүн амтай хот юм.\n\nГазар зүй\n\n"
             "Цаг агаар\n\nЗураг\n\nЦахим холбоос\n\nХүн ам")
     assert "menu_like" not in evaluate(stub).issues
+
+
+def test_headlines_and_stubs_have_little_prose():
+    assert "little_prose" in evaluate("Агаарын шүүр ханган нийлүүлэх тухай").issues
+    stub = ("Пүрэвийн Бат нь Төв аймгийн Эрдэнэ сумын харьяат, аймгийн арслан цолтой бөх.\n\n"
+            "Амжилт\n\nУлсын наадмын дэвжээнд\n\nАймгийн наадмын дэвжээнд\n\nАймгийн арслан")
+    r = evaluate(stub)
+    assert "little_prose" in r.issues and r.score < 0.5
+    assert "little_prose" not in evaluate(GOOD).issues
+
+
+def test_list_heavy_article_with_prose_is_kept():
+    article = (GOOD + "\n\nТөрлүүд\nАман ярианы маркетинг\nНейромаркетинг\nИнтра маркетинг\n"
+               "Дижитал маркетинг\nВирус маркетинг\nКонтент маркетинг\nИмэйл маркетинг\nБрэнд маркетинг\nШууд маркетинг")
+    r = evaluate(article)
+    assert "menu_like" in r.issues and r.score >= 0.5

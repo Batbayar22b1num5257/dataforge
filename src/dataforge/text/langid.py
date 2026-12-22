@@ -145,7 +145,25 @@ def _latin_is_prose(words: list[str]) -> bool:
     return hits / len(words) >= LATIN_PROSE_MIN_STOPWORDS
 
 
+LEAD_CHARS = 600
+
+
 def detect(text: str) -> LangResult:
+    """Language of ``text``.
+
+    Long texts that come out mixed or English are checked once more on their
+    opening ``LEAD_CHARS`` characters: a Mongolian article followed by an
+    English bibliography is Mongolian.
+    """
+    result = _detect(text)
+    if result.lang in ("mixed", "en") and len(text) > 2 * LEAD_CHARS:
+        lead = _detect(text[:LEAD_CHARS])
+        if lead.lang == "mn" and lead.scripts.get("cyrillic", 0) >= 0.8:
+            return LangResult("mn", lead.confidence, result.scripts, {**result.scores, "lead_mn": 1.0})
+    return result
+
+
+def _detect(text: str) -> LangResult:
     text = _NOISE_RE.sub(" ", text)  # URLs, e-mails, mentions and PII tokens say nothing about language
     shares, n_letters = script_shares(text)
     if n_letters < 3:

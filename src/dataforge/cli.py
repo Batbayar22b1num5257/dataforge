@@ -126,6 +126,41 @@ def cmd_neardup(args) -> int:
     return 0
 
 
+def cmd_eval_sample(args) -> int:
+    from dataforge.evaluation import SampleSizes, sample_for_annotation
+
+    runs = {}
+    for spec in args.run:
+        name, sep, path = spec.partition("=")
+        if not sep or not name or not path:
+            print(f"error: --run expects name=path, got {spec!r}", file=sys.stderr)
+            return 2
+        runs[name] = path
+    sizes = SampleSizes(kept=args.kept, per_reason=args.per_reason, near_dup_pairs=args.pairs, max_chars=args.max_chars)
+    try:
+        manifest = sample_for_annotation(runs, args.output, sizes, seed=args.seed)
+    except (FileExistsError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    _print_json({k: manifest[k] for k in ("sample_id", "items", "items_by_type", "population")})
+    out = Path(args.output).resolve()
+    print(f"\nopen {out / 'annotate.html'} in a browser to label; keep key.jsonl away from annotators",
+          file=sys.stderr)
+    return 0
+
+
+def cmd_eval_score(args) -> int:
+    from dataforge.evaluation import score
+
+    try:
+        report = score(args.sample, args.labels)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    _print_json(report)
+    return 0
+
+
 def cmd_lexicon_build(args) -> int:
     from dataforge.io import iter_records
     from dataforge.text.lexicon import Lexicon
@@ -189,6 +224,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--text-field", default="text")
     sp.add_argument("--id-field", default="id")
     sp.set_defaults(func=cmd_neardup)
+
+    ep = sub.add_parser("eval", help="human evaluation of pipeline decisions")
+    esub = ep.add_subparsers(dest="eval_command", required=True)
+    sp = esub.add_parser("sample", help="draw a blind, stratified sample from runs for annotation")
+    sp.add_argument("--run", action="append", required=True, metavar="NAME=RUN_DIR",
+                    help="a finished run, e.g. wiki=runs/wiki-004 (repeatable)")
+    sp.add_argument("-o", "--output", required=True, help="new, empty directory")
+    sp.add_argument("--kept", type=int, default=100, help="kept records per source")
+    sp.add_argument("--per-reason", type=int, default=10, help="rejected records per source and reason")
+    sp.add_argument("--pairs", type=int, default=15, help="near-duplicate pairs per source")
+    sp.add_argument("--max-chars", type=int, default=5000)
+    sp.add_argument("--seed", type=int, default=13)
+    sp.set_defaults(func=cmd_eval_sample)
+    sp = esub.add_parser("score", help="compare labels with pipeline decisions")
+    sp.add_argument("sample", help="sample directory (with key.jsonl)")
+    sp.add_argument("labels", nargs="+", help="labels-*.jsonl files exported from annotate.html")
+    sp.set_defaults(func=cmd_eval_score)
 
     lp = sub.add_parser("lexicon", help="word-frequency lexicon tools")
     lsub = lp.add_subparsers(dest="lexicon_command", required=True)

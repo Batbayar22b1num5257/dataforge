@@ -18,6 +18,7 @@ SPAM_TERMS = frozenset({
     "бооцоо", "ялалт", "шагналт", "дугаараар",
 })
 
+_SENTENCE_END_RE = re.compile(r"[.!?…»\"”)]$")
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 _WORD_RE = re.compile(r"[^\W_]+")
 _ALLOWED_PUNCT = set(".,!?;:-—–()[]\"'«»„“”…%/№")
@@ -34,6 +35,10 @@ class QualityConfig:
     max_dup_line_ratio: float = 0.3
     max_short_line_chars: float = 0.5  # share of text in lines of <= 3 words (menus, link lists)
     min_lines_for_menu_check: int = 6
+    # Text in sentence-like lines (>= prose_min_words words, ending in . ! ? … » " ”
+    # or ")"). Below min_prose_chars the record is headlines, stubs or lists.
+    min_prose_chars: int = 100
+    prose_min_words: int = 5
     max_word_repeat_ratio: float = 0.7
     max_urls_per_100_words: float = 5.0
     min_mean_word_len: float = 2.0
@@ -48,7 +53,8 @@ WEIGHTS = {
     "shouting": 0.2,
     "char_run": 0.3,
     "dup_lines": 0.3,
-    "menu_like": 0.6,
+    "menu_like": 0.4,
+    "little_prose": 0.6,
     "word_repetition": 0.4,
     "url_density": 0.3,
     "odd_word_length": 0.25,
@@ -118,6 +124,10 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
     if n_words >= 20:
         word_repeat = 1 - len(set(words)) / n_words
 
+    prose_chars = sum(
+        len(ln) for ln in lines if len(ln.split()) >= cfg.prose_min_words and _SENTENCE_END_RE.search(ln)
+    )
+
     urls = len(_URL_RE.findall(text))
     url_density = urls * 100 / max(n_words, 1)
     spam_hits = len(SPAM_TERMS.intersection(words))
@@ -134,6 +144,7 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
         "urls_per_100_words": url_density,
         "mean_word_len": mean_wlen,
         "spam_terms": float(spam_hits),
+        "prose_chars": float(prose_chars),
         "replacement_chars": float(text.count("\ufffd")),
     }
 
@@ -158,6 +169,8 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
         issues.append("url_density")
     if n_words and not (cfg.min_mean_word_len <= mean_wlen <= cfg.max_mean_word_len):
         issues.append("odd_word_length")
+    if prose_chars < cfg.min_prose_chars:
+        issues.append("little_prose")
     if spam_hits >= cfg.spam_terms_threshold:
         issues.append("spam_terms")
     if signals["replacement_chars"] > 0:
