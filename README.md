@@ -10,7 +10,7 @@
 |---|---|
 | Normalization, галиг → кирилл, хэл таних, PII, чанарын оноо, яг давхардал | ✅ Хийгдсэн |
 | Ойролцоо давхардал (MinHash + LSH) | ✅ Хийгдсэн |
-| CLI (`dataforge`), 135 тест | ✅ Хийгдсэн |
+| CLI (`dataforge`), 140 тест | ✅ Хийгдсэн |
 | Галиг хөрвүүлэлтийн хэмжих хэрэгсэл, синтетик хэмжилт | ✅ Хийгдсэн |
 | Галигийг жинхэнэ хүний бичсэн текст дээр хэмжих | ⏳ Эталон бичих хуудас бэлэн, өгүүлбэр цуглуулах шаардлагатай |
 | Хүний үнэлгээний хэрэгсэл (түүвэр, тэмдэглэх хуудас, оноо) | ✅ Хийгдсэн |
@@ -21,7 +21,7 @@
 | Олон процессоор зэрэгцүүлэх (`-j`), шахсан файл (.xz/.gz) шууд унших | ✅ Хийгдсэн |
 | Семантик давхардал (embedding) | ⏳ Төлөвлөсөн |
 | Орчуулгын модуль: англи → монгол, гаралтын шалгалт, FLORES-200 хэмжилт | 🔄 Эхэлсэн (NLLB, M2M100 харьцуулсан) |
-| Датасет бүтээгч (Hugging Face Datasets экспорт) | ⏳ Төлөвлөсөн |
+| Hugging Face-д нийтлэх: Parquet экспорт, автоматаар бөглөгддөг dataset card | ✅ Хэрэгсэл бэлэн. v2-ийн дүн, бүтэн CC-100 хүлээгдэж байна |
 | REST API, PostgreSQL, dashboard | ⏳ Төлөвлөсөн |
 | Загвар сургалт, fine-tuning | ⏳ Ирээдүйд |
 
@@ -35,7 +35,7 @@ cd dataforge
 python -m venv .venv
 .venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"         # dev: pytest + pyarrow
-pytest                          # 135 тест
+pytest                          # 140 тест
 ```
 
 Parquet-гүй, тестгүй хамгийн бага суулгалт: `pip install -e .`
@@ -164,6 +164,27 @@ dataforge translate file data/en.jsonl -o data/en-mn.jsonl --model nllb-600m    
   - өөр хэл (`wrong_language`).
 - `translate file` нь орчуулгыг хэсэг хэсгээр нь хадгалдаг. Тасарсан ажлыг `--resume` сонголтоор үргэлжлүүлнэ. Байгаа файлыг `--resume`-гүйгээр хэзээ ч дарж бичихгүй.
 
+### Hugging Face-д нийтлэх
+
+```powershell
+dataforge export runs/wiki-007 -o dist/hf --config wikipedia
+dataforge export runs/cc100full-001 -o dist/hf --config cc100
+dataforge card --run wikipedia=runs/wiki-007 --run cc100=runs/cc100full-001 `
+    --score data/eval/v2/score.json --hf-repo USER/mongolian-clean -o dist/hf/README.md
+```
+
+Dataset card-ийн тоонуудыг ([card_template.md](src/dataforge/card_template.md)) run-ийн `stats.json`, `manifest.json` болон үнэлгээний оноогоос автоматаар бөглөнө. Card үүсгэхээс татгалзах тохиолдлууд:
+- нэг ч утга дутуу байх;
+- run-ууд өөр өөр тохиргоотой байх;
+- run-ийг хуучин кодоор хийсэн байх;
+- git-д commit хийгээгүй өөрчлөлт байх.
+
+`--draft` сонголтоор дутуу утгыг **TBD** гэж тэмдэглээд card-ийг гаргана. Хэрэв үнэлгээг нийтэлж буй run-аас өөр run дээр хийсэн бол card түүнийг ил тод тэмдэглэнэ.
+
+**Лиценз:** хоёр эх сурвалжийн нөхцөл өөр тул тусдаа config болгосон.
+- `wikipedia` нь CC BY-SA 3.0 + GFDL лицензтэй. Мөр бүрт эх нийтлэлийн `url` хадгалагдана.
+- `cc100` нь лиценз заагаагүй. Common Crawl-ийн нөхцлөөр текстийн эрх нь эзэмшигчид нь хадгалагдана.
+
 ## Pipeline
 
 ```
@@ -247,6 +268,8 @@ src/dataforge/
   neardup.py          ойролцоо давхардал (MinHash + LSH)
   evaluation.py       хүний үнэлгээ: түүвэр, оноо
   annotate.html       тэмдэглэх хуудасны загвар
+  card.py, card_template.md  Hugging Face dataset card үүсгэх
+  export.py           run → Parquet хэсгүүд (HF бүтэц)
   galig_write.html    галигийн эталон бичих хуудасны загвар
   translate.py        англи → монгол орчуулга, гаралтын шалгалт, FLORES хэмжилт
   io.py               файл унших, бичих (streaming)

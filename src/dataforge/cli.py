@@ -303,6 +303,42 @@ def cmd_translate_eval(args) -> int:
     return 0
 
 
+def cmd_card(args) -> int:
+    from dataforge.card import CardError, build_card
+
+    runs = {}
+    for spec in args.run:
+        name, sep, path = spec.partition("=")
+        if not sep:
+            print(f"error: --run expects NAME=DIR, got {spec!r}", file=sys.stderr)
+            return 2
+        runs[name] = path
+    try:
+        text = build_card(runs, args.score or [], hf_repo=args.hf_repo, draft=args.draft)
+    except (CardError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w" if args.force else "x", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print(f"wrote {'draft ' if args.draft else ''}card to {out}", file=sys.stderr)
+    return 0
+
+
+def cmd_export(args) -> int:
+    from dataforge.export import export_run
+
+    try:
+        r = export_run(args.run, args.output, args.config, shard_rows=args.shard_rows)
+    except (FileExistsError, FileNotFoundError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"exported {r['rows']:,} rows in {r['shards']} shard(s) to {r['path']} (columns: {', '.join(r['columns'])})",
+          file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="dataforge", description="DataForge AI data tools for Mongolian text")
     p.add_argument("--version", action="version", version=f"dataforge {__version__}")
@@ -423,6 +459,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--batch-size", type=int, default=8)
     sp.add_argument("--threads", type=int)
     sp.set_defaults(func=cmd_translate_eval)
+
+    sp = sub.add_parser("export", help="write a run's kept records as Hugging Face Parquet shards")
+    sp.add_argument("run", help="run directory (with kept.jsonl)")
+    sp.add_argument("-o", "--output", required=True, help="dataset repo directory; writes data/<config>/")
+    sp.add_argument("--config", required=True, help="config name, e.g. wikipedia or cc100")
+    sp.add_argument("--shard-rows", type=int, default=100_000)
+    sp.set_defaults(func=cmd_export)
+
+    sp = sub.add_parser("card", help="build the Hugging Face dataset card from runs and eval scores")
+    sp.add_argument("--run", action="append", required=True, metavar="CONFIG=DIR",
+                    help="wikipedia=DIR and/or cc100=DIR (released runs)")
+    sp.add_argument("--score", action="append", metavar="SCORE_JSON",
+                    help="output of 'dataforge eval score' (repeatable); its sample dir must hold manifest.json")
+    sp.add_argument("--hf-repo", help="Hugging Face dataset id, e.g. user/mongolian-clean")
+    sp.add_argument("--draft", action="store_true", help="render missing values as TBD")
+    sp.add_argument("-o", "--output", required=True)
+    sp.add_argument("--force", action="store_true", help="overwrite the output file")
+    sp.set_defaults(func=cmd_card)
 
     lp = sub.add_parser("lexicon", help="word-frequency lexicon tools")
     lsub = lp.add_subparsers(dest="lexicon_command", required=True)
