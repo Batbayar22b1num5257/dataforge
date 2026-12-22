@@ -184,3 +184,12 @@ def test_exclude_previous_sample(run_dir, tmp_path):
     assert m["population"]["web"]["kept"] == 40 and m["excluded_records"]["web"] == len(seen)
     # low_quality had 5 records, 4 were taken in v1: only 1 is left
     assert sum(k["stratum"] == "low_quality" for k in key2) == 1
+
+
+def test_kept_sample_size_per_source(run_dir, tmp_path):
+    sizes = SampleSizes(kept=10, kept_for={"b": 3}, per_reason=1, near_dup_pairs=1, max_chars=50)
+    sample_for_annotation({"a": run_dir, "b": run_dir}, tmp_path / "s", sizes)
+    key = [json.loads(l) for l in open(tmp_path / "s" / "key.jsonl", encoding="utf-8")]
+    kept = {s: sum(1 for k in key if k["source"] == s and k["stratum"] == "kept") for s in ("a", "b")}
+    assert kept == {"a": 10, "b": 3}
+    assert json.loads((tmp_path / "s" / "manifest.json").read_text(encoding="utf-8"))["sizes"]["kept_for"] == {"b": 3}

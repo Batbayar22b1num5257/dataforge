@@ -23,7 +23,7 @@ import json
 import math
 import random
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
@@ -40,6 +40,7 @@ PAIR_LABELS = ("same", "template", "different")
 @dataclass
 class SampleSizes:
     kept: int = 100  # per source
+    kept_for: dict[str, int] = field(default_factory=dict)  # per-source override of ``kept``
     per_reason: int = 10  # per source and rejection reason
     near_dup_pairs: int = 15  # per source
     max_chars: int = 5000  # longer texts are cut for annotation
@@ -107,7 +108,7 @@ def sample_for_annotation(
             if not p.is_file():
                 raise FileNotFoundError(f"{p} not found; is {run_dir} a finished run?")
 
-        strata: dict[str, _Reservoir] = {"kept": _Reservoir(sizes.kept, f"{seed}:{source}:kept")}
+        strata: dict[str, _Reservoir] = {"kept": _Reservoir(sizes.kept_for.get(source, sizes.kept), f"{seed}:{source}:kept")}
         for r in DOC_REASONS:
             strata[r] = _Reservoir(sizes.per_reason, f"{seed}:{source}:{r}")
         strata["near_duplicate"] = _Reservoir(sizes.near_dup_pairs, f"{seed}:{source}:near_duplicate")

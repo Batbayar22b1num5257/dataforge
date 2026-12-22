@@ -136,7 +136,15 @@ def cmd_eval_sample(args) -> int:
             print(f"error: --run expects name=path, got {spec!r}", file=sys.stderr)
             return 2
         runs[name] = path
-    sizes = SampleSizes(kept=args.kept, per_reason=args.per_reason, near_dup_pairs=args.pairs, max_chars=args.max_chars)
+    kept_for = {}
+    for spec in args.kept_for or []:
+        name, sep, n = spec.partition("=")
+        if not sep or name not in runs or not n.isdigit():
+            print(f"error: --kept-for expects NAME=N for a --run name, got {spec!r}", file=sys.stderr)
+            return 2
+        kept_for[name] = int(n)
+    sizes = SampleSizes(kept=args.kept, kept_for=kept_for, per_reason=args.per_reason, near_dup_pairs=args.pairs,
+                        max_chars=args.max_chars)
     try:
         exclude = load_key_records(args.exclude_key) if args.exclude_key else None
         manifest = sample_for_annotation(runs, args.output, sizes, seed=args.seed, exclude=exclude)
@@ -416,6 +424,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="a finished run, e.g. wiki=runs/wiki-004 (repeatable)")
     sp.add_argument("-o", "--output", required=True, help="new, empty directory")
     sp.add_argument("--kept", type=int, default=100, help="kept records per source")
+    sp.add_argument("--kept-for", action="append", metavar="NAME=N",
+                    help="kept records for one source, overriding --kept (repeatable)")
     sp.add_argument("--per-reason", type=int, default=10, help="rejected records per source and reason")
     sp.add_argument("--pairs", type=int, default=15, help="near-duplicate pairs per source")
     sp.add_argument("--max-chars", type=int, default=5000)
