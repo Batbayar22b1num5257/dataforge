@@ -15,10 +15,19 @@ def runs(tmp_path):
     src.write_text("".join(json.dumps({"text": t}, ensure_ascii=False) + "\n" for t in texts), encoding="utf-8")
     cfg = PipelineConfig.from_dict({"quality": {"min_prose_chars": 0}})
     out = {}
-    for name in ("wikipedia", "cc100"):
+    for name in ("wikipedia", "fineweb2", "cc100"):
         run_pipeline(src, tmp_path / name, cfg)
         out[name] = tmp_path / name
+    _set_cross(out["fineweb2"], ["wikipedia"], 2)
+    _set_cross(out["cc100"], ["wikipedia", "fineweb2"], 3)
     return out
+
+
+def _set_cross(run_dir, against, removed):
+    p = run_dir / "stats.json"
+    s = json.loads(p.read_text(encoding="utf-8"))
+    s["cross_dedup"] = {"against": against, "removed": removed}
+    p.write_text(json.dumps(s), encoding="utf-8")
 
 
 def _score(tmp_path, run_dir, value=0.9):
@@ -41,10 +50,21 @@ def test_release_card_has_no_placeholders(runs, tmp_path):
     assert "Lines in 10 or more documents" in text  # prose follows the run's config
 
 
+def test_cross_dedup_order_and_counts(runs, tmp_path):
+    text = build_card(runs, hf_repo="me/mn", draft=True, commit="abc1234")
+    assert "order `wikipedia` → `fineweb2` → `cc100`" in text
+    assert "| Removed as copies of earlier configs | – | 2 | 3 |" in text
+    _set_cross(runs["cc100"], ["fineweb2"], 3)
+    with pytest.raises(CardError, match="different orders"):
+        build_card(runs, hf_repo="me/mn", draft=True, commit="abc1234")
+    with pytest.raises(CardError, match="not in this release"):
+        build_card({"cc100": runs["cc100"]}, draft=True, commit="abc1234")
+
+
 def test_release_refuses_missing_values(runs, tmp_path):
     with pytest.raises(CardError, match="missing values"):
-        build_card({"cc100": runs["cc100"]}, commit="abc1234")
-    text = build_card({"cc100": runs["cc100"]}, draft=True, commit="abc1234")
+        build_card({"wikipedia": runs["wikipedia"]}, commit="abc1234")
+    text = build_card({"wikipedia": runs["wikipedia"]}, draft=True, commit="abc1234")
     assert text.count("**TBD**") >= 5 and "DRAFT" in text
 
 

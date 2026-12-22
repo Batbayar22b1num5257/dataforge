@@ -10,7 +10,7 @@
 |---|---|
 | Normalization, галиг → кирилл, хэл таних, PII, чанарын оноо, яг давхардал | ✅ Хийгдсэн |
 | Ойролцоо давхардал (MinHash + LSH) | ✅ Хийгдсэн |
-| CLI (`dataforge`), 147 тест | ✅ Хийгдсэн |
+| CLI (`dataforge`), 149 тест | ✅ Хийгдсэн |
 | Галиг хөрвүүлэлтийн хэмжих хэрэгсэл, синтетик хэмжилт | ✅ Хийгдсэн |
 | Галигийг жинхэнэ хүний бичсэн текст дээр хэмжих | ⏳ Эталон бичих хуудас бэлэн, өгүүлбэр цуглуулах шаардлагатай |
 | Хүний үнэлгээний хэрэгсэл (түүвэр, тэмдэглэх хуудас, оноо) | ✅ Хийгдсэн |
@@ -36,7 +36,7 @@ cd dataforge
 python -m venv .venv
 .venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"         # dev: pytest + pyarrow
-pytest                          # 147 тест
+pytest                          # 149 тест
 ```
 
 Parquet-гүй, тестгүй хамгийн бага суулгалт: `pip install -e .`
@@ -85,12 +85,12 @@ Run бүр зөвхөн өөрийн эх сурвалж доторх давха
 
 ```powershell
 dataforge crossdedup --run wikipedia=runs/wiki-007 --run fineweb2=runs/fineweb2-001 `
-    --run cc100=runs/cc100full-002 -o runs/xdedup-001 -j 4 `
+    --run cc100=runs/cc100full-002 -o runs/xdedup-002 -j 4 `
     --drop-url "fineweb2=://mn\.(m\.)?wikipedia\.org/"
 ```
 
 - Эхний эх сурвалжийг хэзээ ч өөрчлөхгүй.
-- Бусад эх сурвалж бүрт `runs/xdedup-001/<нэр>/` гэсэн шинэ run хавтас үүснэ. `eval sample`, `export`, `card` түүн дээр шууд ажиллана.
+- Бусад эх сурвалж бүрт `runs/xdedup-002/<нэр>/` гэсэн шинэ run хавтас үүснэ. `eval sample`, `export`, `card` түүн дээр шууд ажиллана.
 - Хасагдсан бичлэгүүд `rejected.jsonl`-д нэмэгдэнэ. `cross_duplicate` шалтгаантай бол аль эх сурвалжийн аль бичлэгийн хуулбар болохыг (`duplicate_of`, `duplicate_source`, `similarity`) заана. `url_pattern` шалтгаантай бол таарсан загварыг заана.
 - Нэг эх сурвалж доторх давхардлыг дахин хасахгүй, учир нь run өөрөө үүнийг хийсэн.
 - MinHash-ийн тохиргоог run-уудын manifest-ээс авна. Run-ууд өөр тохиргоотой бол ажиллахаас татгалзана.
@@ -185,9 +185,11 @@ dataforge translate file data/en.jsonl -o data/en-mn.jsonl --model nllb-600m    
 
 ```powershell
 dataforge export runs/wiki-007 -o dist/hf --config wikipedia
-dataforge export runs/cc100full-002 -o dist/hf --config cc100
-dataforge card --run wikipedia=runs/wiki-007 --run cc100=runs/cc100full-002 `
-    --score data/eval/v3/score.json --hf-repo batukman/mongol_clean_data -o dist/hf/README.md
+dataforge export runs/xdedup-002/fineweb2 -o dist/hf --config fineweb2
+dataforge export runs/xdedup-002/cc100 -o dist/hf --config cc100
+dataforge card --run wikipedia=runs/wiki-007 --run fineweb2=runs/xdedup-002/fineweb2 `
+    --run cc100=runs/xdedup-002/cc100 --score data/eval/v3/score.json `
+    --hf-repo batukman/mongol_clean_data -o dist/hf/README.md
 ```
 
 Dataset card-ийн тоонуудыг ([card_template.md](src/dataforge/card_template.md)) run-ийн `stats.json`, `manifest.json` болон үнэлгээний оноогоос автоматаар бөглөнө. Card үүсгэхээс татгалзах тохиолдлууд:
@@ -198,9 +200,11 @@ Dataset card-ийн тоонуудыг ([card_template.md](src/dataforge/card_te
 
 `--draft` сонголтоор дутуу утгыг **TBD** гэж тэмдэглээд card-ийг гаргана. Хэрэв үнэлгээг нийтэлж буй run-аас өөр run дээр хийсэн бол card түүнийг ил тод тэмдэглэнэ.
 
-**Лиценз:** хоёр эх сурвалжийн нөхцөл өөр тул тусдаа config болгосон.
+**Лиценз:** гурван эх сурвалжийн нөхцөл өөр тул тусдаа config болгосон.
 - `wikipedia` нь CC BY-SA 3.0 + GFDL лицензтэй. Мөр бүрт эх нийтлэлийн `url` хадгалагдана.
+- `fineweb2` нь ODC-By 1.0 лицензтэй бөгөөд Common Crawl-ийн нөхцөлд мөн хамаарна. Мөр бүрт эх хуудасны `url` хадгалагдана.
 - `cc100` нь лиценз заагаагүй. Common Crawl-ийн нөхцлөөр текстийн эрх нь эзэмшигчид нь хадгалагдана.
+- Config-ууд хоорондоо давхардахгүй: `crossdedup`-ээр wikipedia → fineweb2 → cc100 дарааллаар цэвэрлэсэн. Card энэ дарааллыг run-уудын manifest-ээс шалгаж бичнэ.
 
 ## Pipeline
 

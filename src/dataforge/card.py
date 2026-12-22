@@ -22,12 +22,12 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-CONFIGS = ("wikipedia", "cc100")
+CONFIGS = ("wikipedia", "fineweb2", "cc100")
 # eval sample source names -> card config names
-_EVAL_SOURCE = {"wiki": "wikipedia", "wikipedia": "wikipedia", "cc100": "cc100"}
+_EVAL_SOURCE = {"wiki": "wikipedia", "wikipedia": "wikipedia", "cc100": "cc100", "fineweb2": "fineweb2"}
 _PLACEHOLDER_RE = re.compile(r"\{\{([\w.]+)\}\}")
 _REASONS = ("language", "low_quality", "boilerplate_only", "too_short", "too_long", "too_few_words",
-            "empty", "parse_error", "duplicate", "near_duplicate")
+            "empty", "parse_error", "duplicate", "near_duplicate", "cross_duplicate", "url_pattern")
 _SHARED_CFG = {  # card key -> (config section, field); must agree across runs
     "min_docs": ("boilerplate", "min_docs"),
     "heading_max_words": ("boilerplate", "heading_max_words"),
@@ -85,6 +85,7 @@ def _run_values(name: str, run_dir: Path) -> tuple[dict[str, str], dict[str, Any
         f"{name}.words": _n(stats["kept_words"]),
         f"{name}.chars": _n(stats["kept_chars"]),
         f"{name}.boilerplate_lines": _n(stats.get("boilerplate", {}).get("lines_removed", 0)),
+        f"{name}.cross_removed": _n(stats["cross_dedup"]["removed"]) if "cross_dedup" in stats else "–",
         f"{name}.pii": " / ".join(_n(pii.get(k, 0)) for k in ("email", "regnum", "phone")),
         f"{name}.input_name": Path(man["input"]["path"]).name,
         f"{name}.input_sha256_short": man["input"]["sha256"][:16],
@@ -145,6 +146,25 @@ def _eval_table(score_paths: list[Path], release_runs: dict[str, Path]) -> str:
     return "\n".join(rows)
 
 
+def _cross_order(stats: dict[str, dict]) -> str | None:
+    """"`a` → `b` → `c`" from the runs' cross_dedup sections, checked against the configs given."""
+    against = {n: s["cross_dedup"]["against"] for n, s in stats.items() if "cross_dedup" in s}
+    if not against:
+        return None
+    for n, prev in against.items():
+        missing = [p for p in prev if p not in stats]
+        if missing:
+            raise CardError(f"{n} was deduplicated against {missing}, which are not in this release")
+    order = max(against.values(), key=len) + [max(against, key=lambda n: len(against[n]))]
+    for n, prev in against.items():
+        if n not in order or prev != order[:order.index(n)]:
+            raise CardError(f"configs were deduplicated in different orders: {against}")
+    extra = [n for n in stats if n not in order]
+    if extra:
+        raise CardError(f"{extra} took no part in deduplication across configs")
+    return " → ".join(f"`{n}`" for n in order)
+
+
 def build_card(
     runs: dict[str, str | Path],
     scores: list[str | Path] = (),
@@ -180,6 +200,10 @@ def build_card(
         raise CardError(f"runs were made by different dataforge versions: {sorted(versions)}")
     if versions:
         vals["dataforge_version"] = versions.pop()
+
+    order = _cross_order(stats)
+    if order:
+        vals["cross_order"] = order
 
     dirty = False
     if commit is None:

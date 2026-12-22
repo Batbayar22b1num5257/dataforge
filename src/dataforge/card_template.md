@@ -14,6 +14,8 @@ size_categories:
 configs:
 - config_name: wikipedia
   data_files: data/wikipedia/*.parquet
+- config_name: fineweb2
+  data_files: data/fineweb2/*.parquet
 - config_name: cc100
   data_files: data/cc100/*.parquet
 ---
@@ -22,24 +24,27 @@ configs:
 
 Cleaned, deduplicated Khalkha Mongolian (Cyrillic) text for language-model
 pre-training and NLP research, built from Mongolian Wikipedia and the
-Mongolian part of CC-100. Every processing step is rule-based and
+Mongolian parts of FineWeb-2 and CC-100. Every processing step is rule-based and
 reproducible, every dropped document is logged with its reason, and the
 filters were checked against blind human labels.
 
 | Config | Documents | Words | Licence |
 |---|---|---|---|
 | `wikipedia` | {{wikipedia.docs_kept}} | {{wikipedia.words}} | CC BY-SA 3.0 + GFDL |
+| `fineweb2` | {{fineweb2.docs_kept}} | {{fineweb2.words}} | ODC-By 1.0 + Common Crawl Terms of Use |
 | `cc100` | {{cc100.docs_kept}} | {{cc100.words}} | No licence granted; see [Licensing](#licensing) |
 
 ```python
 from datasets import load_dataset
 wiki = load_dataset("{{hf_repo}}", "wikipedia", split="train")
-web = load_dataset("{{hf_repo}}", "cc100", split="train")
+web = load_dataset("{{hf_repo}}", "fineweb2", split="train")
+cc100 = load_dataset("{{hf_repo}}", "cc100", split="train")
 ```
 
-**Товч (Mongolian):** Монгол Wikipedia болон CC-100-ийн монгол хэсгээс
-цэвэрлэж, давхардлыг арилгасан кирилл монгол текст. Хоёр хэсэг тус бүр
-өөрийн лиценз, нөхцөлтэй тул тусад нь ачаална. Цэвэрлэгээний алхам бүр
+**Товч (Mongolian):** Монгол Wikipedia, FineWeb-2 болон CC-100-ийн монгол
+хэсгээс цэвэрлэж, давхардлыг арилгасан кирилл монгол текст. Гурван хэсэг тус
+бүр өөрийн лиценз, нөхцөлтэй тул тусад нь ачаална. Нэг текст хоёр хэсэгт
+давхар орохгүй. Цэвэрлэгээний алхам бүр
 давтагдахуйц бөгөөд хүний сохор үнэлгээгээр шалгасан. Код:
 <https://github.com/Batbayar22b1num5257/dataforge>.
 
@@ -48,9 +53,12 @@ web = load_dataset("{{hf_repo}}", "cc100", split="train")
 | Config | Source | Input | Documents in |
 |---|---|---|---|
 | `wikipedia` | [wikimedia/wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia), config `20231101.mn` | `{{wikipedia.input_name}}` (sha256 `{{wikipedia.input_sha256_short}}`) | {{wikipedia.docs_in}} |
+| `fineweb2` | [HuggingFaceFW/fineweb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2), subset `khk_Cyrl` (train), built from Common Crawl snapshots 2013–2024 | `{{fineweb2.input_name}}` (sha256 `{{fineweb2.input_sha256_short}}`) | {{fineweb2.docs_in}} |
 | `cc100` | [CC-100](https://data.statmt.org/cc-100/) `mn.txt.xz`, built from 2018 Common Crawl snapshots with CC-Net | `{{cc100.input_name}}` (sha256 `{{cc100.input_sha256_short}}`) | {{cc100.docs_in}} |
 
 A CC-100 "document" is a blank-line-separated block of the source file.
+FineWeb-2 was already filtered and deduplicated by its authors; it went
+through the same steps here.
 
 ## Processing
 
@@ -79,16 +87,22 @@ Each config was produced by one run of [DataForge](https://github.com/Batbayar22
 7. **Near-duplicate removal** with MinHash LSH (word {{cfg.ngram}}-grams,
    estimated Jaccard ≥ {{cfg.nd_threshold}}, {{cfg.num_perm}} permutations); the
    first document of each cluster is kept.
+8. **Deduplication across configs.** The configs were compared in the
+   order {{cross_order}} with the same MinHash settings; a document that is
+   a near copy of a document in an earlier config is removed from the later
+   one, so no text is shipped twice. Pages from `mn.wikipedia.org` are
+   removed from `fineweb2`, because the `wikipedia` config covers them.
 
-| | `wikipedia` | `cc100` |
-|---|---|---|
-| Documents in | {{wikipedia.docs_in}} | {{cc100.docs_in}} |
-| Documents kept | {{wikipedia.docs_kept}} ({{wikipedia.kept_pct}}) | {{cc100.docs_kept}} ({{cc100.kept_pct}}) |
-| Words kept | {{wikipedia.words}} | {{cc100.words}} |
-| Characters kept | {{wikipedia.chars}} | {{cc100.chars}} |
-| Boilerplate lines removed | {{wikipedia.boilerplate_lines}} | {{cc100.boilerplate_lines}} |
-| PII masked (e-mail / ID / phone) | {{wikipedia.pii}} | {{cc100.pii}} |
-| Config sha256 | `{{wikipedia.config_sha256_short}}` | `{{cc100.config_sha256_short}}` |
+| | `wikipedia` | `fineweb2` | `cc100` |
+|---|---|---|---|
+| Documents in | {{wikipedia.docs_in}} | {{fineweb2.docs_in}} | {{cc100.docs_in}} |
+| Documents kept | {{wikipedia.docs_kept}} ({{wikipedia.kept_pct}}) | {{fineweb2.docs_kept}} ({{fineweb2.kept_pct}}) | {{cc100.docs_kept}} ({{cc100.kept_pct}}) |
+| Words kept | {{wikipedia.words}} | {{fineweb2.words}} | {{cc100.words}} |
+| Characters kept | {{wikipedia.chars}} | {{fineweb2.chars}} | {{cc100.chars}} |
+| Boilerplate lines removed | {{wikipedia.boilerplate_lines}} | {{fineweb2.boilerplate_lines}} | {{cc100.boilerplate_lines}} |
+| Removed as copies of earlier configs | {{wikipedia.cross_removed}} | {{fineweb2.cross_removed}} | {{cc100.cross_removed}} |
+| PII masked (e-mail / ID / phone) | {{wikipedia.pii}} | {{fineweb2.pii}} | {{cc100.pii}} |
+| Config sha256 | `{{wikipedia.config_sha256_short}}` | `{{fineweb2.config_sha256_short}}` | `{{cc100.config_sha256_short}}` |
 
 Documents dropped, by reason:
 
@@ -110,9 +124,9 @@ These are small samples: read the intervals, not the point estimates.
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Source id: Wikipedia page id, or `mn:P<n>` (block number in `mn.txt.xz`) |
+| `id` | string | Source id: Wikipedia page id, FineWeb-2 id (`<urn:uuid:…>`), or `mn:P<n>` (block number in `mn.txt.xz`) |
 | `text` | string | Cleaned text; paragraphs separated by newlines |
-| `url` | string | Wikipedia article URL (`wikipedia` only; required attribution) |
+| `url` | string | Source page URL (`wikipedia`, `fineweb2`; attribution) |
 | `title` | string | Wikipedia article title (`wikipedia` only) |
 | `quality` | float | Heuristic quality score, 0–1 |
 | `lang_confidence` | float | Language-ID confidence for `mn`, 0–1 |
@@ -126,6 +140,12 @@ and the [GNU Free Documentation License](https://www.gnu.org/licenses/fdl-1.3.ht
 distributed under the same terms. Attribution: each row carries the `url`
 of its source article, whose history lists the authors. Share-alike:
 derived datasets must keep this licence.
+
+**`fineweb2`:** FineWeb-2 is released under the
+[Open Data Commons Attribution License (ODC-By) v1.0](https://opendatacommons.org/licenses/by/1-0/);
+its card adds: "The use of this dataset is also subject to CommonCrawl's
+Terms of Use." This cleaned version keeps those terms. Attribution: cite
+FineWeb-2 (see [Citation](#citation)); each row carries its source `url`.
 
 **`cc100`:** CC-100 states no licence; its page says "No claims of
 intellectual property are made on the work of preparation of the corpus."
@@ -150,6 +170,9 @@ The DataForge code is Apache-2.0; that licence does not apply to the data.
   masked.
 - **CC-100 is a 2018 web snapshot**: news, commerce and forums dominate;
   it reflects the biases of the Mongolian web of that time.
+- **FineWeb-2 was pre-filtered** by its authors, so the filters here
+  removed only a few percent of it; its quality rests largely on their
+  pipeline. Web text of 2013–2024 dominates.
 - **Human evaluation is small** and, so far, by few annotators; see the
   intervals above.
 - **Mongolian script** (ᠮᠣᠩᠭᠣᠯ) and Latin-script ("galig") Mongolian are
@@ -160,7 +183,10 @@ The DataForge code is Apache-2.0; that licence does not apply to the data.
 ```bash
 pip install "git+https://github.com/Batbayar22b1num5257/dataforge@{{git_commit}}"
 dataforge run mnwiki.parquet -o runs/wiki -c configs/wiki.toml
+dataforge run 000_00000.parquet -o runs/fineweb2 -c configs/fineweb2.toml -j 4
 dataforge run mn.txt.xz -o runs/cc100 -c configs/cc100.toml -j 4
+dataforge crossdedup --run wikipedia=runs/wiki --run fineweb2=runs/fineweb2 --run cc100=runs/cc100 \
+    -o runs/xdedup -j 4 --drop-url 'fineweb2=://mn\.(m\.)?wikipedia\.org/'
 ```
 
 Input hashes and the full resolved config of each run are in its
@@ -171,7 +197,9 @@ Input hashes and the full resolved config of each run are in its
 If you find your content or personal information in this dataset and want
 it removed, open an issue at
 <https://github.com/Batbayar22b1num5257/dataforge/issues> with the document
-`id`; it will be removed in the next release.
+`id`; it will be removed in the next release. For `fineweb2` text you can
+also use FineWeb-2's own
+[PII removal / opt-out form](https://forms.gle/VyNT3ZAUPZjPuWp39).
 
 ## Citation
 
@@ -206,5 +234,16 @@ Please cite the sources:
     publisher = "European Language Resources Association",
     url = "https://aclanthology.org/2020.lrec-1.494/",
     pages = "4003--4012"
+}
+
+@misc{penedo2025fineweb2pipelinescale,
+    title = {FineWeb2: One Pipeline to Scale Them All -- Adapting Pre-Training Data Processing to Every Language},
+    author = {Guilherme Penedo and Hynek Kydlíček and Vinko Sabolčec and Bettina Messmer and Negar Foroutan and
+      Amir Hossein Kargaran and Colin Raffel and Martin Jaggi and Leandro Von Werra and Thomas Wolf},
+    year = {2025},
+    eprint = {2506.20920},
+    archivePrefix = {arXiv},
+    primaryClass = {cs.CL},
+    url = {https://arxiv.org/abs/2506.20920}
 }
 ```
