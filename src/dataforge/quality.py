@@ -18,7 +18,10 @@ SPAM_TERMS = frozenset({
     "бооцоо", "ялалт", "шагналт", "дугаараар",
 })
 
-_SENTENCE_END_RE = re.compile(r"[.!?…»\"”)]$")
+# A line reads as prose when it ends like a sentence or holds a full sentence
+# inside it ("... юм. 1998 онд ..."): news paragraphs often lose their final
+# full stop when scraped, and short abbreviations like "Ж." do not count.
+_PROSE_LINE_RE = re.compile(r"[.!?…»\"”)]$|\w{2,}[.!?…][»\"”)]?\s")
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 _WORD_RE = re.compile(r"[^\W_]+")
 _ALLOWED_PUNCT = set(".,!?;:-—–()[]\"'«»„“”…%/№")
@@ -36,7 +39,8 @@ class QualityConfig:
     max_short_line_chars: float = 0.5  # share of text in lines of <= 3 words (menus, link lists)
     min_lines_for_menu_check: int = 6
     # Text in sentence-like lines (>= prose_min_words words, ending in . ! ? … » " ”
-    # or ")"). Below min_prose_chars the record is headlines, stubs or lists.
+    # or ")", or holding a full sentence inside). Below min_prose_chars the
+    # record is headlines, stubs or lists.
     min_prose_chars: int = 100
     prose_min_words: int = 5
     max_word_repeat_ratio: float = 0.7
@@ -125,7 +129,7 @@ def evaluate(text: str, config: QualityConfig | None = None) -> QualityReport:
         word_repeat = 1 - len(set(words)) / n_words
 
     prose_chars = sum(
-        len(ln) for ln in lines if len(ln.split()) >= cfg.prose_min_words and _SENTENCE_END_RE.search(ln)
+        len(ln) for ln in lines if len(ln.split()) >= cfg.prose_min_words and _PROSE_LINE_RE.search(ln)
     )
 
     urls = len(_URL_RE.findall(text))

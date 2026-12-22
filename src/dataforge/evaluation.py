@@ -262,6 +262,16 @@ def _pipeline_lang(lang: str | None) -> str | None:
     return lang if lang in ("mn", "mixed") else "other"
 
 
+def _wanted(label: dict, stratum: str) -> bool:
+    """Would a person keep this record? Good quality, and for records the
+    language filter dropped also Mongolian: a good English or mostly foreign
+    ("mixed") text there was rightly rejected. A kept article with a few
+    foreign words labeled "mixed" still counts as wanted."""
+    if label["quality"] != "good":
+        return False
+    return stratum != "language" or label.get("lang") in ("mn", None)
+
+
 def score(sample_dir: str | Path, label_paths: list[str | Path]) -> dict[str, Any]:
     sample_dir = Path(sample_dir)
     key = {k["item_id"]: k for k in _iter_jsonl(sample_dir / "key.jsonl")}
@@ -293,12 +303,12 @@ def score(sample_dir: str | Path, label_paths: list[str | Path]) -> dict[str, An
         out: dict[str, Any] = {}
         docs = [(k, l) for k, l in pairs if k["stratum"] != "near_duplicate" and l["quality"] in ("good", "bad")]
 
-        kept = [l["quality"] == "good" for k, l in docs if k["stratum"] == "kept"]
+        kept = [_wanted(l, "kept") for k, l in docs if k["stratum"] == "kept"]
         out["kept_precision"] = _prop(sum(kept), len(kept))
 
         out["false_reject_rate"] = {}
         for reason in DOC_REASONS:
-            goods = [l["quality"] == "good" for k, l in docs if k["stratum"] == reason]
+            goods = [_wanted(l, reason) for k, l in docs if k["stratum"] == reason]
             if goods:
                 out["false_reject_rate"][reason] = _prop(sum(goods), len(goods))
 
@@ -308,7 +318,7 @@ def score(sample_dir: str | Path, label_paths: list[str | Path]) -> dict[str, An
             strata = defaultdict(list)
             pops = {}
             for k, l in docs:
-                strata[k["stratum"]].append(l["quality"] == "good")
+                strata[k["stratum"]].append(_wanted(l, k["stratum"]))
                 pops[k["stratum"]] = k["population"]
             good_kept = pops.get("kept", 0) * (sum(strata["kept"]) / len(strata["kept"])) if strata["kept"] else None
             good_rej = sum(pops[s] * sum(v) / len(v) for s, v in strata.items() if s != "kept")

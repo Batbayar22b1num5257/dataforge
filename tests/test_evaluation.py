@@ -107,6 +107,24 @@ def test_score(run_dir, tmp_path):
     assert r["estimated_recall_of_good"] == round(40 / (40 + 5 * lq_good / 4), 4)
 
 
+def test_good_foreign_text_is_a_correct_language_reject(run_dir, tmp_path):
+    sample = tmp_path / "s"
+    sample_for_annotation({"web": run_dir}, sample, SIZES)
+
+    def labels(k):
+        if k["stratum"] == "near_duplicate":
+            return {"pair": "same"}
+        if k["stratum"] == "language":  # well written, but Russian or mixed
+            return {"quality": "good", "lang": "other" if k["record_id"] < "l5" else "mixed"}
+        return {"quality": "good", "lang": "mixed"}  # kept: Mongolian with foreign words
+
+    lp = tmp_path / "labels.jsonl"
+    _label(sample, lp, labels)
+    r = score(sample, [lp])["sources"]["web"]
+    assert r["false_reject_rate"]["language"]["value"] == 0.0
+    assert r["kept_precision"]["value"] == 1.0
+
+
 def test_two_annotators_agreement(run_dir, tmp_path):
     sample = tmp_path / "s"
     sample_for_annotation({"web": run_dir}, sample, SIZES)

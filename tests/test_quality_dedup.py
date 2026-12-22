@@ -62,6 +62,16 @@ def test_headlines_and_stubs_have_little_prose():
     assert "little_prose" not in evaluate(GOOD).issues
 
 
+def test_scraped_paragraph_without_final_stop_is_prose():
+    # news text often loses its last full stop; sentences inside the line count
+    para = ("Удахгүй болох Шинэ жилийн баяр нь амралтын өдрүүдээр таарч байгаа. Иймээс энэ "
+            "өдрүүдэд байгууллага бүр хариуцлагатай ажиллах шаардлагатай гэж мэргэжилтнүүд "
+            "анхааруулж байна. Цаашид хяналт шалгалтыг тогтмол хийнэ")
+    assert "little_prose" not in evaluate(para).issues
+    # an abbreviation inside a headline is not a sentence
+    assert "little_prose" in evaluate("С. Батболд: Зургийн хичээл ба Ж. Дорж нарын бүтээл").issues
+
+
 def test_list_heavy_article_with_prose_is_kept():
     article = (GOOD + "\n\nТөрлүүд\nАман ярианы маркетинг\nНейромаркетинг\nИнтра маркетинг\n"
                "Дижитал маркетинг\nВирус маркетинг\nКонтент маркетинг\nИмэйл маркетинг\nБрэнд маркетинг\nШууд маркетинг")
