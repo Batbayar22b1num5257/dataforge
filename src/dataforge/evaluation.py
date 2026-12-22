@@ -81,8 +81,15 @@ def sample_for_annotation(
     out_dir: str | Path,
     sizes: SampleSizes | None = None,
     seed: int = 13,
+    exclude: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Write items.jsonl, key.jsonl, annotate.html and manifest.json to ``out_dir``."""
+    """Write items.jsonl, key.jsonl, annotate.html and manifest.json to ``out_dir``.
+
+    ``exclude`` holds (source, record_id) pairs that must not be drawn, e.g.
+    records labeled in an earlier sample, so a new sample can serve as held-out
+    data. They still count toward each stratum's population.
+    """
+    exclude = exclude or set()
     sizes = sizes or SampleSizes()
     out_dir = Path(out_dir)
     if out_dir.exists() and any(out_dir.iterdir()):
@@ -91,6 +98,7 @@ def sample_for_annotation(
     items: list[dict] = []
     key: list[dict] = []
     population: dict[str, dict[str, int]] = {}
+    excluded_counts: dict[str, int] = {}
 
     for source, run_dir in runs.items():
         run_dir = Path(run_dir)
@@ -104,11 +112,22 @@ def sample_for_annotation(
             strata[r] = _Reservoir(sizes.per_reason, f"{seed}:{source}:{r}")
         strata["near_duplicate"] = _Reservoir(sizes.near_dup_pairs, f"{seed}:{source}:near_duplicate")
 
+        pop: Counter = Counter()
+        excluded = 0
+
+        def offer(stratum: str, rec: dict) -> None:
+            nonlocal excluded
+            pop[stratum] += 1
+            if (source, rec["id"]) in exclude:
+                excluded += 1
+            else:
+                strata[stratum].add(rec)
+
         for rec in _iter_jsonl(kept_path):
-            strata["kept"].add(rec)
+            offer("kept", rec)
         for rec in _iter_jsonl(rej_path):
             if rec.get("reason") in strata:
-                strata[rec["reason"]].add(rec)
+                offer(rec["reason"], rec)
 
         # The record a near-duplicate points to was kept; fetch its text.
         wanted = {r["duplicate_of"] for r in strata["near_duplicate"].items}
@@ -118,7 +137,8 @@ def sample_for_annotation(
                 if rec["id"] in wanted:
                     originals[rec["id"]] = rec["text"]
 
-        population[source] = {name: res.seen for name, res in strata.items()}
+        population[source] = {name: pop[name] for name in strata}
+        excluded_counts[source] = excluded
         for stratum, res in strata.items():
             for rec in res.items:
                 text, cut = _cut(rec.get("text"), sizes.max_chars)
@@ -138,9 +158,9 @@ def sample_for_annotation(
                     "quality": rec.get("quality"),
                     "similarity": rec.get("similarity"),
                     "duplicate_of": rec.get("duplicate_of"),
-                    "population": res.seen,
+                    "population": pop[stratum],
                     "sample_size": len(res.items),
-                    "weight": res.seen / len(res.items),
+                    "weight": pop[stratum] / len(res.items),
                 })
 
     # Shuffle so strata are not grouped together, then assign opaque ids.
@@ -172,6 +192,7 @@ def sample_for_annotation(
         "sizes": asdict(sizes),
         "runs": {s: str(Path(p).resolve()) for s, p in runs.items()},
         "population": population,
+        "excluded_records": excluded_counts,
         "items": len(items),
         "items_by_type": dict(Counter(i["type"] for i in items)),
     }
@@ -216,6 +237,11 @@ def cohen_kappa(a: list[str], b: list[str]) -> float | None:
     ca, cb = Counter(a), Counter(b)
     pe = sum(ca[k] * cb[k] for k in set(ca) | set(cb)) / (n * n)
     return round((po - pe) / (1 - pe), 4) if pe < 1 else 1.0
+
+
+def load_key_records(paths: list[str | Path]) -> set[tuple[str, str]]:
+    """(source, record_id) pairs from earlier samples' key.jsonl files."""
+    return {(k["source"], k["record_id"]) for p in paths for k in _iter_jsonl(Path(p))}
 
 
 def load_labels(path: str | Path) -> dict[str, dict]:

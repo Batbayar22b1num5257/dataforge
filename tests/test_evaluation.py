@@ -148,3 +148,21 @@ def test_cli_eval(run_dir, tmp_path, capsys):
     # kept 5 + language 10 (of 20) + low_quality 5 (all) + near-dup pairs 6 (all)
     assert json.loads(capsys.readouterr().out)["items"] == 5 + 10 + 5 + 6
     assert main(["eval", "sample", "--run", "nonsense", "-o", str(tmp_path / "x")]) == 2
+
+
+def test_exclude_previous_sample(run_dir, tmp_path):
+    from dataforge.evaluation import load_key_records
+
+    first = tmp_path / "v1"
+    sample_for_annotation({"web": run_dir}, first, SIZES)
+    seen = load_key_records([first / "key.jsonl"])
+    second = tmp_path / "v2"
+    m = sample_for_annotation({"web": run_dir}, second, SIZES, seed=29, exclude=seen)
+    key2 = [json.loads(l) for l in open(second / "key.jsonl", encoding="utf-8")]
+    assert not {("web", k["record_id"]) for k in key2} & seen
+    # 30 kept left after excluding 10, so the kept stratum is still full
+    assert sum(k["stratum"] == "kept" for k in key2) == 10
+    # population still counts every record, so weights stay comparable
+    assert m["population"]["web"]["kept"] == 40 and m["excluded_records"]["web"] == len(seen)
+    # low_quality had 5 records, 4 were taken in v1: only 1 is left
+    assert sum(k["stratum"] == "low_quality" for k in key2) == 1

@@ -127,7 +127,7 @@ def cmd_neardup(args) -> int:
 
 
 def cmd_eval_sample(args) -> int:
-    from dataforge.evaluation import SampleSizes, sample_for_annotation
+    from dataforge.evaluation import SampleSizes, load_key_records, sample_for_annotation
 
     runs = {}
     for spec in args.run:
@@ -138,7 +138,8 @@ def cmd_eval_sample(args) -> int:
         runs[name] = path
     sizes = SampleSizes(kept=args.kept, per_reason=args.per_reason, near_dup_pairs=args.pairs, max_chars=args.max_chars)
     try:
-        manifest = sample_for_annotation(runs, args.output, sizes, seed=args.seed)
+        exclude = load_key_records(args.exclude_key) if args.exclude_key else None
+        manifest = sample_for_annotation(runs, args.output, sizes, seed=args.seed, exclude=exclude)
     except (FileExistsError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -236,6 +237,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--pairs", type=int, default=15, help="near-duplicate pairs per source")
     sp.add_argument("--max-chars", type=int, default=5000)
     sp.add_argument("--seed", type=int, default=13)
+    sp.add_argument("--exclude-key", action="append", metavar="KEY_JSONL",
+                    help="key.jsonl of an earlier sample; its records are not drawn again (repeatable)")
     sp.set_defaults(func=cmd_eval_sample)
     sp = esub.add_parser("score", help="compare labels with pipeline decisions")
     sp.add_argument("sample", help="sample directory (with key.jsonl)")
