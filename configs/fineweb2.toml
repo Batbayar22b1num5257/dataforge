@@ -1,0 +1,5 @@
+# FineWeb-2 Mongolian (HuggingFaceFW/fineweb-2, subset khk_Cyrl, parquet, ODC-By 1.0)
+# Columns: text, id (<urn:uuid:...>), url, dump, date, language_score, ...
+[input]
+text_field = "text"
+id_field = "id"
